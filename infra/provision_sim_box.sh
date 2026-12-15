@@ -24,6 +24,10 @@ command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 uv sync
 
-# First launch compiles shaders (~5 min); later launches take ~1 min.
-.venv/bin/python scripts/sim_smoke.py --scene 1 --out-dir smoke_out
+# Scene USDs (~GBs, not in git). sim_box.sh's rsync excludes assets/ so they survive re-syncs.
+[[ -d assets ]] || uvx hf download owhan/DROID-sim-environments --repo-type dataset --local-dir assets
+
+# First launch compiles shaders (~5 min); later launches take ~1 min. Non-zero exit on failure.
+.venv/bin/python scripts/sim_smoke.py --scene 1 --out-dir smoke_out 2>&1 | tee smoke_out.log | grep "^SMOKE"
+grep -q "^SMOKE OK" smoke_out.log || { echo "PROVISION FAILED: see ~/sim-evals/smoke_out.log" >&2; exit 1; }
 echo "PROVISION OK: frames in ~/sim-evals/smoke_out"

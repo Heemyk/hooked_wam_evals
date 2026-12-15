@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
 from pathlib import Path
 
 import gymnasium as gym
@@ -21,23 +20,11 @@ from isaaclab_tasks.utils import parse_env_cfg
 import sim_evals.environments  # noqa: F401  (registers the "DROID" gym id)
 from sim_evals.policies.base import ChunkedPolicy, sim_obs_to_numpy
 from sim_evals.recording import EpisodeRecorder, write_json
+from sim_evals.rollout_spec import RolloutSpec
 from sim_evals.sim_state import capture_state, state_names
-from sim_evals.tasks import SCENES, InstructionSchedule, success_heuristic
+from sim_evals.tasks import SCENES, success_heuristic
 
 log = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class RolloutSpec:
-    scene: int
-    schedule: InstructionSchedule
-    modifier: str | None
-    modifier_from_step: int
-    episodes: int
-    base_seed: int
-    max_steps: int
-    video_scale: float
-    device: str
 
 
 def make_env(scene: int, device: str) -> gym.Env:

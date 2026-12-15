@@ -96,4 +96,5 @@ infra/sim_box.sh start && infra/sim_box.sh sync
 infra/sim_box.sh ssh 'cd sim-evals && OMNI_KIT_ACCEPT_EULA=YES nohup .venv/bin/python scripts/run_rollouts.py \
   --exp-name smoke --episodes 1 --max-steps 300 --host <host> --port <port> > rollout.log 2>&1 &'
 infra/sim_box.sh pull && infra/sim_box.sh stop
+modal app list && modal app stop -y <app id>      # don't wait for the 20-min idle shutdown
 ```

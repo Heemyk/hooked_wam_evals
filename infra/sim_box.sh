@@ -85,14 +85,14 @@ cmd_launch() {
 cmd_provision() {
   aws_ ec2 wait instance-status-ok --instance-ids "$(instance_id)"
   rsync -az --delete -e "ssh -i $KEY_FILE -o StrictHostKeyChecking=accept-new" \
-    --exclude .venv --exclude runs --exclude dz_logs --exclude checkpoints --exclude '__pycache__' \
+    --exclude .venv --exclude assets --exclude smoke_out --exclude 'smoke_out.log' --exclude runs --exclude dz_logs --exclude checkpoints --exclude '__pycache__' \
     --exclude thesis.txt --exclude 'infra/.sim_box' --exclude .git \
     "$REPO/" "ubuntu@$(public_ip):~/sim-evals/"
   ssh_ 'bash ~/sim-evals/infra/provision_sim_box.sh'
 }
 
 cmd_sync() {  # push code changes only (fast; no reprovision)
-  rsync -az -e "ssh -i $KEY_FILE" --exclude .venv --exclude runs --exclude '__pycache__' \
+  rsync -az -e "ssh -i $KEY_FILE" --exclude .venv --exclude assets --exclude runs --exclude '__pycache__' \
     --exclude thesis.txt --exclude .git --exclude 'infra/.sim_box' "$REPO/" "ubuntu@$(public_ip):~/sim-evals/"
 }
 

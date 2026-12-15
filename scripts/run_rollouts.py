@@ -27,7 +27,9 @@ import tyro
 from sim_evals.policies.base import ChunkedPolicy
 from sim_evals.policies.dreamzero import DreamZeroClient, NoiseMode
 from sim_evals.policies.openpi_jointpos import OpenPIJointPosClient
+from sim_evals.isaac_app import isaac_app
 from sim_evals.recording import git_info
+from sim_evals.rollout_spec import RolloutSpec
 from sim_evals.tasks import SCENES, InstructionSchedule
 
 REPO = Path(__file__).resolve().parents[1]
@@ -82,23 +84,20 @@ def main(cfg: Config) -> None:
     schedule = InstructionSchedule.build(cfg.instruction or SCENES[cfg.scene].instruction, cfg.modifier,
                                          cfg.modifier_from_step, cfg.modifier_template)
 
-    # Isaac Lab rule: the app must exist before any isaaclab/omni module is imported.
-    from isaaclab.app import AppLauncher
-
-    app = AppLauncher(headless=cfg.headless, enable_cameras=True, device=cfg.device).app
-    from sim_evals.rollout import RolloutSpec, run  # Isaac-dependent; see rollout.py docstring
-
-    policy = make_policy(cfg)
     run_dir = cfg.out_root / cfg.exp_name / datetime.now().strftime("%Y%m%d-%H%M%S")
     run_dir.mkdir(parents=True, exist_ok=True)
     spec = RolloutSpec(cfg.scene, schedule, cfg.modifier, cfg.modifier_from_step, cfg.episodes,
                        cfg.base_seed, cfg.max_steps, cfg.video_scale, cfg.device)
-    try:
-        run(spec, policy, run_dir, {"config": asdict(cfg), "git": git_info(REPO),
-                                     "policy": policy.metadata, "schedule": schedule.segments})
-    finally:
-        policy.close()
-        app.close()
+    with isaac_app(cfg.headless, cfg.device):
+        from sim_evals.rollout import run  # Isaac-dependent: only importable once the app is up
+
+        policy = make_policy(cfg)  # connect after the (slow) app launch so the socket isn't idle
+        meta = {"config": asdict(cfg), "git": git_info(REPO), "policy": policy.metadata,
+                "schedule": schedule.segments}
+        try:
+            run(spec, policy, run_dir, meta)
+        finally:
+            policy.close()
 
 
 if __name__ == "__main__":

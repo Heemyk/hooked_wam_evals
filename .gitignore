@@ -184,3 +184,4 @@ cython_debug/
 infra/.sim_box
 smoke_out/
 thesis.txt
+smoke_out.log
