@@ -23,8 +23,9 @@ def main(roots: list[Path], out: Path = Path("features.csv")) -> None:
             run = json.loads((ep.parent.parent / "run.json").read_text())
             m = json.loads(meta.read_text())
             row = {"run": str(ep.parent.parent), "episode": m["episode"], "seed": m["seed"],
-                   "scene": m["scene"], "modifier": m.get("modifier"),
-                   "policy": run["policy"].get("policy"), **episode_features(ep)}
+                   "scene": m["scene"], "modifier": m["modifier"] or "",
+                   "policy": run["policy"]["policy"],
+                   **episode_features(ep, segment_start=m["modifier_from_step"])}
             rows.append(row)
     if not rows:
         raise SystemExit("no episodes found")

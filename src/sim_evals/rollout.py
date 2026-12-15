@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import time
 from pathlib import Path
+from typing import Any
 
 import gymnasium as gym
 import numpy as np
@@ -19,15 +20,15 @@ from isaaclab_tasks.utils import parse_env_cfg
 
 import sim_evals.environments  # noqa: F401  (registers the "DROID" gym id)
 from sim_evals.policies.base import ChunkedPolicy, sim_obs_to_numpy
-from sim_evals.recording import EpisodeRecorder, write_json
+from sim_evals.recording import EpisodeMeta, EpisodeRecorder, write_json
 from sim_evals.rollout_spec import RolloutSpec
 from sim_evals.sim_state import capture_state, state_names
-from sim_evals.tasks import SCENES, success_heuristic
+from sim_evals.tasks import SCENES, SceneId, success_heuristic
 
 log = logging.getLogger(__name__)
 
 
-def make_env(scene: int, device: str) -> gym.Env:
+def make_env(scene: SceneId, device: str) -> gym.Env:
     env_cfg = parse_env_cfg("DROID", device=device, num_envs=1, use_fabric=True)
     env_cfg.set_scene(scene)
     env = gym.make("DROID", cfg=env_cfg)
@@ -36,13 +37,13 @@ def make_env(scene: int, device: str) -> gym.Env:
     return env
 
 
-def run(spec: RolloutSpec, policy: ChunkedPolicy, run_dir: Path, run_meta: dict) -> None:
+def run(spec: RolloutSpec, policy: ChunkedPolicy, run_dir: Path, run_meta: dict[str, Any]) -> None:
     scene = SCENES[spec.scene]
     env = make_env(spec.scene, spec.device)
     names = state_names(env)
     env_limit = int(env.unwrapped.max_episode_length)
-    if spec.max_steps > env_limit:
-        raise ValueError(f"max_steps={spec.max_steps} exceeds the env's time limit ({env_limit} steps)")
+    if not 1 <= spec.max_steps <= env_limit:
+        raise ValueError(f"max_steps={spec.max_steps} must be in [1, {env_limit}] (the env's time limit)")
 
     write_json(run_dir / "run.json", {**run_meta, "names": names, "env_max_steps": env_limit})
     log.info("writing to %s", run_dir)
@@ -56,7 +57,6 @@ def run(spec: RolloutSpec, policy: ChunkedPolicy, run_dir: Path, run_meta: dict)
             policy.reset(episode_seed=seed)
             rec = EpisodeRecorder(run_dir / "episodes" / f"ep_{ep:04d}", spec.video_scale)
             t0 = time.time()
-            state = capture_state(env)
             done = False
             n_steps = 0
             while n_steps < spec.max_steps and not done:
@@ -74,12 +74,12 @@ def run(spec: RolloutSpec, policy: ChunkedPolicy, run_dir: Path, run_meta: dict)
             # Isaac Lab auto-resets on term/trunc, so only re-read state if the episode didn't end.
             final = state if done else capture_state(env)
             success = success_heuristic(scene, names["object_names"], final["object_pos"])
-            rec.finalize({
-                "episode": ep, "seed": seed, "scene": spec.scene, "names": names,
-                "schedule": spec.schedule.segments, "modifier": spec.modifier,
-                "modifier_from_step": spec.modifier_from_step, "session_id": policy.session_id,
-                "n_steps": n_steps, "wall_time_s": time.time() - t0, "success": success,
-            })
+            rec.finalize(EpisodeMeta(
+                episode=ep, seed=seed, scene=spec.scene, names=names, schedule=spec.schedule.segments,
+                modifier=spec.modifier, modifier_from_step=spec.modifier_from_step,
+                session_id=policy.session_id, n_steps=n_steps, wall_time_s=time.time() - t0,
+                success=success,
+            ))
             log.info("ep %d done: %d steps, %.0fs, success=%s", ep, n_steps, time.time() - t0,
-                     success.get("success"))
+                     success.success)
     env.close()

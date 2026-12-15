@@ -19,18 +19,47 @@ machine under <server_log_root>/<session_id>/chunk_XXXX.npz and are joined on
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import logging
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import mediapy
 import numpy as np
 
 from .policies.base import ChunkEvent
+from .tasks import SceneId, SuccessCheck
+
+if TYPE_CHECKING:  # annotations only; keeps this module importable without torch (laptop analysis)
+    from .sim_state import SimState, StateNames
+
+log = logging.getLogger(__name__)
+CAMERAS = ("ext1", "ext2", "wrist")
+
+
+@dataclass(frozen=True)
+class EpisodeMeta:
+    """Contents of meta.json (plus the ``instructions`` id->text map the recorder adds)."""
+
+    episode: int
+    seed: int
+    scene: SceneId
+    names: StateNames
+    schedule: tuple[tuple[int, str], ...]
+    modifier: str | None  # None = unmodified base instruction
+    modifier_from_step: int
+    session_id: str | None  # None for stateless policies
+    n_steps: int
+    wall_time_s: float
+    success: SuccessCheck
 
 
 def _jsonable(x: Any) -> Any:
+    if dataclasses.is_dataclass(x) and not isinstance(x, type):
+        return _jsonable(dataclasses.asdict(x))
     if isinstance(x, dict):
         return {str(k): _jsonable(v) for k, v in x.items()}
     if isinstance(x, (list, tuple)):
@@ -48,23 +77,26 @@ def write_json(path: Path, obj: Any) -> None:
     path.write_text(json.dumps(_jsonable(obj), indent=2))
 
 
-def git_info(repo: Path) -> dict:
-    def run(*a):
-        try:
-            return subprocess.check_output(["git", *a], cwd=repo, text=True).strip()
-        except Exception:
-            return None
-    return {"sha": run("rev-parse", "HEAD"), "dirty": bool(run("status", "--porcelain"))}
+def git_info(repo: Path) -> dict[str, str | bool | None]:
+    """Commit and dirty flag of ``repo``; sha is None when it isn't a git checkout
+    (the sim box gets the code by rsync, without .git)."""
+    try:
+        sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True,
+                                      stderr=subprocess.DEVNULL).strip()
+        dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=repo, text=True).strip())
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return {"sha": None, "dirty": None}
+    return {"sha": sha, "dirty": dirty}
 
 
 class EpisodeRecorder:
-    def __init__(self, ep_dir: Path, video_scale: float = 0.5):
+    def __init__(self, ep_dir: Path, video_scale: float = 0.5) -> None:
         self.dir = ep_dir
         self.dir.mkdir(parents=True, exist_ok=True)
         self.video_scale = video_scale
-        self.steps: dict[str, list] = {}
+        self.steps: dict[str, list[np.ndarray]] = {}
         self.chunks: list[ChunkEvent] = []
-        self.frames: dict[str, list[np.ndarray]] = {"ext1": [], "ext2": [], "wrist": []}
+        self.frames: dict[str, list[np.ndarray]] = {k: [] for k in CAMERAS}
         self._instr: dict[str, int] = {}
 
     def _frame(self, img: np.ndarray) -> np.ndarray:
@@ -73,7 +105,8 @@ class EpisodeRecorder:
         h, w = img.shape[:2]
         return mediapy.resize_image(img, (int(h * self.video_scale), int(w * self.video_scale)))
 
-    def add_step(self, *, action, chunk_index, step_in_chunk, instruction, state, cams):
+    def add_step(self, *, action: np.ndarray, chunk_index: int, step_in_chunk: int, instruction: str,
+                 state: SimState, cams: dict[str, np.ndarray]) -> None:
         iid = self._instr.setdefault(instruction, len(self._instr))
         row = {"action": action, "chunk_index": chunk_index, "step_in_chunk": step_in_chunk,
                "instruction_id": iid, **state}
@@ -85,7 +118,7 @@ class EpisodeRecorder:
     def add_chunk(self, ev: ChunkEvent) -> None:
         self.chunks.append(ev)
 
-    def finalize(self, meta: dict, fps: int = 15) -> None:
+    def finalize(self, meta: EpisodeMeta, fps: int = 15) -> None:
         np.savez_compressed(self.dir / "steps.npz", **{k: np.stack(v) for k, v in self.steps.items()})
         if self.chunks:
             img_keys = list(self.chunks[0].request_images)
@@ -94,9 +127,10 @@ class EpisodeRecorder:
                 "chunk_index": np.array([c.chunk_index for c in self.chunks]),
                 "action_chunk": np.stack([c.action_chunk for c in self.chunks]),
                 "latency_s": np.array([c.latency_s for c in self.chunks]),
-                "video_seed": np.array([c.control.get("video_seed", -1) for c in self.chunks]),
-                "action_seed": np.array([c.control.get("action_seed", -1) for c in self.chunks]),
             }
+            for seed_key in ("video_seed", "action_seed"):  # only policies that set seeds (instrumented DZ)
+                if all(seed_key in c.control for c in self.chunks):
+                    arrays[seed_key] = np.array([c.control[seed_key] for c in self.chunks], np.int64)
             for k in img_keys:
                 arrays["img/" + k.split("/")[-1]] = np.stack([c.request_images[k] for c in self.chunks])
             np.savez_compressed(self.dir / "chunks.npz", **arrays)
@@ -105,13 +139,13 @@ class EpisodeRecorder:
                     f.write(json.dumps(_jsonable({"chunk_index": c.chunk_index, "step": c.step,
                                                   "instruction": c.instruction, "control": c.control,
                                                   "debug": c.debug, "latency_s": c.latency_s})) + "\n")
-        meta["instructions"] = {v: k for k, v in self._instr.items()}
-        write_json(self.dir / "meta.json", meta)
+        write_json(self.dir / "meta.json",
+                   {**_jsonable(meta), "instructions": {v: k for k, v in self._instr.items()}})
         for k, fr in self.frames.items():  # last: a video failure must not lose the data above
             if not fr:
                 continue
             try:
                 mediapy.write_video(self.dir / f"cam_{k}.mp4", fr, fps=fps)
-            except Exception as e:  # e.g. ffmpeg missing
+            except RuntimeError as e:  # mediapy raises RuntimeError when ffmpeg is missing or fails
                 np.savez_compressed(self.dir / f"cam_{k}.npz", frames=np.stack(fr))
-                print(f"video write failed ({e}); saved raw frames to cam_{k}.npz")
+                log.warning("video write failed (%s); saved raw frames to cam_%s.npz", e, k)

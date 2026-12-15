@@ -30,7 +30,7 @@ from sim_evals.policies.openpi_jointpos import OpenPIJointPosClient
 from sim_evals.isaac_app import isaac_app
 from sim_evals.recording import git_info
 from sim_evals.rollout_spec import RolloutSpec
-from sim_evals.tasks import SCENES, InstructionSchedule
+from sim_evals.tasks import SCENES, InstructionSchedule, SceneId
 
 REPO = Path(__file__).resolve().parents[1]
 STEPS_PER_SECOND = 15  # env control rate (sim dt 1/120 s, decimation 8)
@@ -46,7 +46,7 @@ class Config:
     exp_name: str = "dev"
     out_root: Path = REPO / "runs"
     # task
-    scene: int = 1
+    scene: SceneId = 1
     instruction: str | None = None  # override the scene's instruction (None = use the scene's)
     modifier: str | None = None  # key of tasks.MODIFIERS or free text (None = no modifier)
     modifier_from_step: int = 0

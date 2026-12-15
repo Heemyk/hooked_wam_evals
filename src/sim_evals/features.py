@@ -20,10 +20,12 @@ ELBOW_BODY_KEYS = ("panda_link4",)
 
 
 def _pick(names: list[str], keys: tuple[str, ...]) -> int:
+    """First body matching the first key that matches anything (keys in priority order)."""
     for k in keys:
-        for i, n in enumerate(names):
-            if k.lower() == n.lower() or k.lower() in n.lower():
-                return i
+        try:
+            return find_object(names, k)
+        except KeyError:
+            continue
     raise KeyError(f"none of {keys} in {names}")
 
 
@@ -33,13 +35,18 @@ def _deriv(x: np.ndarray, n: int) -> np.ndarray:
     return x
 
 
-def episode_features(ep_dir: Path, from_step: int | None = None) -> dict:
+Features = dict[str, float | int | str | bool]
+
+
+def episode_features(ep_dir: Path, segment_start: int) -> Features:
+    """Features over steps [segment_start, end). Pass meta's ``modifier_from_step`` to measure
+    only the steered segment of a mid-episode steer (it is 0 for unsteered episodes)."""
     meta = json.loads((ep_dir / "meta.json").read_text())
     s = np.load(ep_dir / "steps.npz")
     names = meta["names"]
     ee_i = _pick(names["body_names"], EE_BODY_KEYS)
     el_i = _pick(names["body_names"], ELBOW_BODY_KEYS)
-    start = meta.get("modifier_from_step", 0) if from_step is None else from_step
+    start = segment_start
     ee = s["body_pos"][start:, ee_i]
     elbow = s["body_pos"][start:, el_i]
     obj = s["object_pos"][start:]
@@ -47,7 +54,7 @@ def episode_features(ep_dir: Path, from_step: int | None = None) -> dict:
 
     speed = np.linalg.norm(_deriv(ee, 1), axis=-1)
     jerk = _deriv(ee, 3)
-    f: dict = {
+    f: Features = {
         "ee_body": names["body_names"][ee_i],
         "elbow_body": names["body_names"][el_i],
         "segment_start": int(start),
@@ -60,22 +67,22 @@ def episode_features(ep_dir: Path, from_step: int | None = None) -> dict:
         "ee_height_mean": float(ee[:, 2].mean()),
     }
 
-    spec = SCENES.get(meta.get("scene"))
+    spec = SCENES[meta["scene"]]
     onames = names["object_names"]
     for i, on in enumerate(onames):
         f[f"min_dist_{on}"] = float(np.linalg.norm(ee - obj[:, i], axis=-1).min())
-    if spec is not None and (si := find_object(onames, spec.source)) is not None:
-        # approach direction over the last 10 cm before the first gripper close
-        closes = np.flatnonzero(grip > 0.5)
-        t_close = int(closes[0]) if len(closes) else len(ee) - 1
-        rel = ee[: t_close + 1] - obj[: t_close + 1, si]
-        d = np.linalg.norm(rel, axis=-1)
-        win = (d < 0.10) & (d > 0.01)
-        f["time_to_grasp_s"] = float(t_close * DT) if len(closes) else np.nan
-        if win.any():
-            v = rel[win].mean(0)
-            f["approach_azimuth_rad"] = float(np.arctan2(v[1], v[0]))
-            f["approach_elevation_rad"] = float(np.arctan2(v[2], np.linalg.norm(v[:2])))
-            f["speed_at_contact"] = float(speed[min(t_close, len(speed) - 1)]) if len(speed) else np.nan
-    f["success"] = meta.get("success", {}).get("success")
+    si = find_object(onames, spec.source)
+    # approach direction over the last 10 cm before the first gripper close
+    closes = np.flatnonzero(grip > 0.5)
+    t_close = int(closes[0]) if len(closes) else len(ee) - 1
+    rel = ee[: t_close + 1] - obj[: t_close + 1, si]
+    d = np.linalg.norm(rel, axis=-1)
+    win = (d < 0.10) & (d > 0.01)
+    # NaN (not None) for undefined features keeps every CSV column numeric
+    f["time_to_grasp_s"] = float(t_close * DT) if len(closes) else np.nan
+    v = rel[win].mean(0) if win.any() else np.full(3, np.nan)
+    f["approach_azimuth_rad"] = float(np.arctan2(v[1], v[0]))
+    f["approach_elevation_rad"] = float(np.arctan2(v[2], np.linalg.norm(v[:2])))
+    f["speed_at_contact"] = float(speed[min(t_close, len(speed) - 1)]) if win.any() and len(speed) else np.nan
+    f["success"] = bool(meta["success"]["success"])
     return f

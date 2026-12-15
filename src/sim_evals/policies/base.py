@@ -39,6 +39,16 @@ class ChunkEvent:
     debug: dict[str, Any] = field(default_factory=dict)  # server-side debug
 
 
+@dataclass(frozen=True)
+class QueryResult:
+    """What a subclass's ``_query`` returns for one policy call."""
+
+    action_chunk: np.ndarray  # (H, 8): 7 joint positions + gripper
+    request_images: dict[str, np.ndarray]  # exactly what was sent, keyed by wire name
+    control: dict[str, Any] = field(default_factory=dict)  # what we asked of the server (e.g. seeds)
+    debug: dict[str, Any] = field(default_factory=dict)  # what the server reported back
+
+
 @dataclass
 class StepOutput:
     action: np.ndarray  # (8,) executed action (gripper binarised)
@@ -57,9 +67,12 @@ class ChunkedPolicy(abc.ABC):
 
     # --- subclass API -----------------------------------------------------
     @abc.abstractmethod
-    def _query(self, o: dict[str, np.ndarray], instruction: str, chunk_index: int
-               ) -> tuple[np.ndarray, dict[str, np.ndarray], dict, dict]:
-        """Return (action_chunk, request_images, control, debug)."""
+    def _query(self, o: dict[str, np.ndarray], instruction: str, chunk_index: int) -> QueryResult:
+        """Query the server once for a new action chunk."""
+
+    @abc.abstractmethod
+    def close(self) -> None:
+        """Release the server connection."""
 
     def _on_reset(self, episode_seed: int) -> None:  # noqa: B027
         pass
@@ -78,7 +91,7 @@ class ChunkedPolicy(abc.ABC):
     def chunk_index(self) -> int:
         return self._chunk_index
 
-    def reset(self, episode_seed: int = 0) -> None:
+    def reset(self, episode_seed: int) -> None:
         self._chunk, self._k, self._chunk_index, self._step = None, 0, -1, 0
         self._on_reset(episode_seed)
 
@@ -88,13 +101,14 @@ class ChunkedPolicy(abc.ABC):
             self._chunk_index += 1
             o = sim_obs_to_numpy(obs)
             t0 = time.perf_counter()
-            chunk, imgs, control, debug = self._query(o, instruction, self._chunk_index)
+            q = self._query(o, instruction, self._chunk_index)
             latency = time.perf_counter() - t0
-            chunk = np.asarray(chunk)
-            assert chunk.ndim == 2 and chunk.shape[-1] == 8, chunk.shape
+            chunk = np.asarray(q.action_chunk)
+            if chunk.ndim != 2 or chunk.shape[-1] != 8:
+                raise ValueError(f"expected an (H, 8) action chunk, got shape {chunk.shape}")
             self._chunk, self._k = chunk, 0
             event = ChunkEvent(self._step, self._chunk_index, instruction, chunk.astype(np.float32),
-                               imgs, latency, control, debug)
+                               q.request_images, latency, q.control, q.debug)
         a = np.array(self._chunk[self._k], dtype=np.float32)
         if self.binarize_gripper:
             a[-1] = 1.0 if a[-1] > 0.5 else 0.0

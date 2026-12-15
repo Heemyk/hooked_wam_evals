@@ -5,7 +5,8 @@ Wire format (msgpack + msgpack_numpy, shared by upstream DreamZero
 vLLM-Omni's ``/v1/realtime/robot/openpi`` route):
 
 * on connect the server sends one metadata frame (its PolicyServerConfig);
-* each request is a dict with ``endpoint`` = ``"infer"`` or ``"reset"``;
+* each request is a dict with ``endpoint`` = ``"infer"`` (servers also accept ``"reset"``,
+  unused here because a new ``session_id`` resets them);
 * ``infer`` returns an ``(N, 8)`` array (stock servers) or a dict with
   ``actions`` (+ ``debug`` from the instrumented server);
 * a ``str`` reply is a server-side traceback.
@@ -45,7 +46,7 @@ class RoboArenaWsClient:
         self._packer = msgpack_numpy.Packer()
         self._ws, self.server_metadata = self._connect(connect_timeout_s)
 
-    def _connect(self, timeout_s: float):
+    def _connect(self, timeout_s: float) -> tuple[websockets.sync.client.ClientConnection, dict[str, Any]]:
         deadline = time.monotonic() + timeout_s
         while True:
             try:
@@ -62,21 +63,16 @@ class RoboArenaWsClient:
                 log.info("waiting for policy server at %s (%s)", self.uri, e)
                 time.sleep(5)
 
-    def _call(self, payload: dict[str, Any]) -> Any:
-        self._ws.send(self._packer.pack(payload))
+    def infer(self, obs: dict[str, Any]) -> Any:
+        """Send one observation; returns the decoded reply (array or dict, see module doc).
+
+        No reset endpoint is needed: these servers reset their state when session_id changes.
+        """
+        self._ws.send(self._packer.pack({**obs, "endpoint": "infer"}))
         resp = self._ws.recv()
-        if isinstance(resp, str):
-            # upstream returns the plain string "reset successful" for reset
-            if payload.get("endpoint") == "reset" and "reset successful" in resp:
-                return resp
+        if isinstance(resp, str):  # servers reply with a traceback string on error
             raise PolicyServerError(f"policy server error:\n{resp}")
         return msgpack_numpy.unpackb(resp)
-
-    def infer(self, obs: dict[str, Any]) -> Any:
-        return self._call({**obs, "endpoint": "infer"})
-
-    def reset(self, info: dict[str, Any] | None = None) -> Any:
-        return self._call({**(info or {}), "endpoint": "reset"})
 
     def close(self) -> None:
         self._ws.close()

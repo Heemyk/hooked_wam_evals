@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sim_evals.tasks import InstructionSchedule
+from sim_evals.tasks import InstructionSchedule, SceneId
 
 
 @dataclass(frozen=True)
 class RolloutSpec:
-    scene: int
+    scene: SceneId
     schedule: InstructionSchedule
     modifier: str | None
     modifier_from_step: int

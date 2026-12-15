@@ -50,7 +50,7 @@ docs/infra.md        compute layout, AWS choices, costs, cost hygiene
 | C1 probes, behaviour-labelled | no modifier, many seeds, server started with `--no-enable-dit-cache` |
 | C1 probes, prompt-contrast | same seeds with and without `--modifier` (paired by `--base-seed`) |
 | D3 mid-episode steer | `--modifier slower --modifier-from-step 150` |
-| Stock baseline | `--fixed-noise-seed 1140`, or `--no-instrumented` against upstream / vLLM-Omni |
+| Stock baseline | `--noise fixed` (seed 1140, set by `--fixed-noise-seed`), or `--no-instrumented` against upstream / vLLM-Omni |
 
 ## Status
 

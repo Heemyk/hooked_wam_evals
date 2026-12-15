@@ -22,7 +22,7 @@ from enum import StrEnum
 import numpy as np
 from openpi_client import image_tools
 
-from .base import ChunkedPolicy
+from .base import ChunkedPolicy, QueryResult
 from .ws_protocol import RoboArenaWsClient
 
 DZ_H, DZ_W = 180, 320
@@ -80,7 +80,7 @@ class DreamZeroClient(ChunkedPolicy):
         self._episode_seed = episode_seed
         self._session_id = str(uuid.uuid4())
 
-    def _query(self, o, instruction, chunk_index):
+    def _query(self, o: dict[str, np.ndarray], instruction: str, chunk_index: int) -> QueryResult:
         imgs = {
             "observation/exterior_image_0_left": image_tools.resize_with_pad(o["ext1"], DZ_H, DZ_W),
             "observation/exterior_image_1_left": image_tools.resize_with_pad(o["ext2"], DZ_H, DZ_W),
@@ -94,7 +94,7 @@ class DreamZeroClient(ChunkedPolicy):
             "prompt": instruction,
             "session_id": self.session_id,
         }
-        control: dict = {"session_id": self.session_id}
+        control: dict[str, object] = {"session_id": self.session_id}
         if self.instrumented:
             match self.noise:
                 case NoiseMode.fixed:
@@ -108,7 +108,7 @@ class DreamZeroClient(ChunkedPolicy):
         resp = self.client.infer(req)
         # instrumented server returns {"actions", "debug"}; stock servers return the bare array
         actions, debug = (resp["actions"], resp["debug"]) if isinstance(resp, dict) else (resp, {})
-        return np.asarray(actions), imgs, control, debug
+        return QueryResult(np.asarray(actions), imgs, control, debug)
 
     def close(self) -> None:
         self.client.close()

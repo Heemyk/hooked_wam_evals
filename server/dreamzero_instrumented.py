@@ -62,6 +62,24 @@ from socket_test_optimized_AR import (  # noqa: E402
 
 log = logging.getLogger("dz_instrumented")
 SEED_KEY = "dz_seeds"
+NO_SEED = -1  # encodes "client sent no seed" in int arrays (rank broadcast, .npz), which can't hold None
+
+
+@dataclasses.dataclass(frozen=True)
+class NoiseSeeds:
+    """Per-chunk noise seeds. None = the client didn't set one, so upstream's default (1140) applies."""
+
+    video: int | None = None
+    action: int | None = None
+
+    def encode(self) -> np.ndarray:
+        """int64 array that survives upstream's pickle-broadcast to other ranks and tianshou Batch."""
+        return np.array([NO_SEED if s is None else s for s in (self.video, self.action)], np.int64)
+
+    @classmethod
+    def decode(cls, arr: np.ndarray) -> NoiseSeeds:
+        vs, as_ = (int(v) for v in np.asarray(arr).reshape(-1)[:2])
+        return cls(None if vs == NO_SEED else vs, None if as_ == NO_SEED else as_)
 
 
 @dataclasses.dataclass
@@ -135,10 +153,9 @@ class Instrumenter:
                     seeds = batch.obs.pop(SEED_KEY, None)
             if self.rank != 0:  # rank 0 already called begin_chunk with the record flag
                 self._reset_chunk(None, None, False)
-            if seeds is not None:
-                vs, as_ = (int(v) for v in np.asarray(seeds).reshape(-1)[:2])
-                self.video_seed = None if vs < 0 else vs
-                self.action_seed = None if as_ < 0 else as_
+            if seeds is not None:  # None only for callers that bypass InstrumentedPolicy
+                decoded = NoiseSeeds.decode(seeds)
+                self.video_seed, self.action_seed = decoded.video, decoded.action
             return orig(batch, *a, **kw)
 
         groot_policy.lazy_joint_forward_causal = wrapped
@@ -209,11 +226,10 @@ class Instrumenter:
     def export(self) -> dict[str, np.ndarray]:
         out: dict[str, np.ndarray] = {
             "timesteps": np.array(self.timesteps, np.float32),
-            "split_video_action": np.array(self.split or (-1, -1)),
+            "split_video_action": np.array(self.split or (-1, -1)),  # (-1, -1): noise never drawn
             "seq_lens": np.array(sorted(self.seq_lens)),
-            "video_seed": np.array(-1 if self.video_seed is None else self.video_seed),
-            "action_seed": np.array(-1 if self.action_seed is None else self.action_seed),
         }
+        out["video_seed"], out["action_seed"] = NoiseSeeds(self.video_seed, self.action_seed).encode()
         for k, v in self.noise.items():
             out[f"noise_{k}"] = v.float().cpu().numpy()
         out["layout"] = np.array(self.layout, np.int64).reshape(-1, 4)  # (branch, step, seq_len, split_ok)
@@ -237,7 +253,7 @@ class InstrumentedPolicy(ARDroidRoboarenaPolicy):
         self.log_root = Path(args.log_root)
         self.pool = cf.ThreadPoolExecutor(max_workers=2)
         self.chunk_counter = 0
-        self._pending_seeds = np.array([-1, -1], np.int64)
+        self._pending_seeds = NoiseSeeds().encode()
 
     def _convert_observation(self, obs: dict) -> dict:
         conv = super()._convert_observation(obs)
@@ -250,10 +266,10 @@ class InstrumentedPolicy(ARDroidRoboarenaPolicy):
         self.chunk_counter = 0
 
     def infer(self, obs: dict):
-        ctl = obs.pop("dz_control", None) or {}
-        sid = obs.get("session_id")
-        vs, as_ = ctl.get("video_seed"), ctl.get("action_seed")
-        self._pending_seeds = np.array([-1 if vs is None else vs, -1 if as_ is None else as_], np.int64)
+        # Stock clients send no dz_control: then every field falls back to upstream behaviour.
+        ctl = obs.pop("dz_control", {})
+        sid = obs["session_id"]  # the server metadata declares needs_session_id=True
+        self._pending_seeds = NoiseSeeds(ctl.get("video_seed"), ctl.get("action_seed")).encode()
         self.inst.begin_chunk(None, None, bool(ctl.get("record", True)))
         t0 = time.perf_counter()
         action = super().infer(obs)  # handles session change / reset

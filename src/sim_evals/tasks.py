@@ -6,19 +6,22 @@ Instructions follow DreamZero's reference sim client wording.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 import numpy as np
+
+SceneId = Literal[1, 2, 3]  # the scenes DROID env's set_scene() knows; tyro shows them as choices
 
 
 @dataclass(frozen=True)
 class SceneSpec:
-    scene_id: int
+    scene_id: SceneId
     instruction: str
     source: str  # object to move (substring of rigid-body prim name)
     target: str  # receptacle
 
 
-SCENES: dict[int, SceneSpec] = {
+SCENES: dict[SceneId, SceneSpec] = {
     1: SceneSpec(1, "put the cube in the bowl", "cube", "bowl"),
     2: SceneSpec(2, "pick up the can and put it in the mug", "can", "mug"),
     3: SceneSpec(3, "put the banana in the bin", "banana", "bin"),
@@ -69,19 +72,31 @@ class InstructionSchedule:
         return text
 
 
-def find_object(names: list[str], key: str) -> int | None:
+def find_object(names: list[str], key: str) -> int:
+    """Index of the first object whose name contains ``key`` (case-insensitive).
+
+    Raises KeyError: a scene whose objects don't match its SceneSpec is a config bug.
+    """
     key = key.lower()
-    hits = [i for i, n in enumerate(names) if key in n.lower()]
-    return hits[0] if hits else None
+    for i, n in enumerate(names):
+        if key in n.lower():
+            return i
+    raise KeyError(f"no object matching {key!r} in {names}")
 
 
-def success_heuristic(spec: SceneSpec, object_names: list[str], object_pos: np.ndarray) -> dict:
+@dataclass(frozen=True)
+class SuccessCheck:
+    success: bool
+    xy_distance: float  # source-to-target horizontal distance (m)
+    z_delta: float  # source height minus target height (m)
+
+
+def success_heuristic(spec: SceneSpec, object_names: list[str], object_pos: np.ndarray) -> SuccessCheck:
     """Final-pose heuristic (the env has no success term). Thresholds as in
-    vLLM-Omni's droid_sim_eval_client; validate against videos before trusting."""
-    i, j = find_object(object_names, spec.source), find_object(object_names, spec.target)
-    if i is None or j is None:
-        return {"success": None, "reason": f"objects not found in {object_names}"}
-    src, tgt = object_pos[i], object_pos[j]
+    vLLM-Omni's droid_sim_eval_client. Known too lenient: it accepts an object resting
+    on the receptacle's rim. Validate against videos before trusting."""
+    src = object_pos[find_object(object_names, spec.source)]
+    tgt = object_pos[find_object(object_names, spec.target)]
     xy = float(np.linalg.norm(src[:2] - tgt[:2]))
     dz = float(src[2] - tgt[2])
-    return {"success": bool(xy < 0.12 and dz > -0.08), "xy_distance": xy, "z_delta": dz}
+    return SuccessCheck(success=xy < 0.12 and dz > -0.08, xy_distance=xy, z_delta=dz)
