@@ -38,6 +38,7 @@ from __future__ import annotations
 import concurrent.futures as cf
 import dataclasses
 import datetime
+import gc
 import logging
 import os
 import sys
@@ -246,10 +247,12 @@ class Instrumenter:
 
 
 class InstrumentedPolicy(ARDroidRoboarenaPolicy):
-    def __init__(self, groot_policy, signal_group, output_dir, inst: Instrumenter, args: Args):
+    def __init__(self, groot_policy, signal_group, output_dir, inst: Instrumenter, args: Args,
+                 serving: dict[str, object]):
         super().__init__(groot_policy=groot_policy, signal_group=signal_group, output_dir=output_dir)
         self.inst = inst
         self.args = args
+        self.serving = serving  # echoed in every reply so each record carries its serving config
         self.log_root = Path(args.log_root)
         self.pool = cf.ThreadPoolExecutor(max_workers=2)
         self.chunk_counter = 0
@@ -272,8 +275,8 @@ class InstrumentedPolicy(ARDroidRoboarenaPolicy):
         self._pending_seeds = NoiseSeeds(ctl.get("video_seed"), ctl.get("action_seed")).encode()
         self.inst.begin_chunk(None, None, bool(ctl.get("record", True)))
         t0 = time.perf_counter()
-        action = super().infer(obs)  # handles session change / reset
-        latency = time.perf_counter() - t0
+        action = super().infer(obs)  # handles session change / reset; includes rank broadcast
+        t1 = time.perf_counter()
         k = ctl.get("chunk_index", self.chunk_counter)
         self.chunk_counter += 1
         rec = self.inst.export()
@@ -287,10 +290,15 @@ class InstrumentedPolicy(ARDroidRoboarenaPolicy):
         # keep memory bounded: upstream accumulates every predicted chunk for a video
         if len(self.video_across_time) > 64:
             self.video_across_time = self.video_across_time[-8:]
+        t2 = time.perf_counter()
         return {
             "actions": action,
             "debug": {
-                "record_path": str(path), "chunk_index": int(k), "server_latency_s": latency,
+                "record_path": str(path), "chunk_index": int(k), "server_latency_s": t1 - t0,
+                # model_s: DreamZero forward incl. CFG exchange; export_s: pulling records to CPU
+                # (the .npz write itself runs in a background thread)
+                "timing": {"model_s": t1 - t0, "export_s": t2 - t1, "total_s": t2 - t0},
+                "serving": self.serving,
                 "dit_steps_run": len(rec["timesteps"]), "seq_lens": rec["seq_lens"].tolist(),
                 "layout": rec["layout"].tolist(),
                 "split_video_action": rec["split_video_action"].tolist(),
@@ -310,14 +318,21 @@ def _synthetic_obs() -> dict:
     }
 
 
-def startup_check(policy: InstrumentedPolicy) -> None:
-    """Seeds (1, 2) on the synthetic obs. Reference (A100, full base load): sum = 7.0944834."""
-    t0 = time.perf_counter()
-    r = policy.infer({**_synthetic_obs(), "session_id": "startup-check",
-                      "dz_control": {"video_seed": 1, "action_seed": 2, "chunk_index": 0, "record": False}})
-    a = np.asarray(r["actions"])
-    log.info("STARTUP CHECK actions sum=%.7f first=%s (%.1fs)", float(a.sum()), np.round(a[0], 5).tolist(),
-             time.perf_counter() - t0)
+def startup_check(policy: InstrumentedPolicy, n_queries: int = 3) -> None:
+    """Warm-up + checksum. Query 0 (seeds 1, 2, synthetic obs) gives the logged checksum.
+    Queries 1.. continue the same session so the later input shapes (2-frame history, longer
+    KV cache) also compile at boot; otherwise an episode's first two queries take ~40 s each.
+    Checksums differ across boots/configs (sum 6.95-7.27 seen); compare within one config only."""
+    for i in range(n_queries):
+        t0 = time.perf_counter()
+        r = policy.infer({**_synthetic_obs(), "session_id": "startup-check",
+                          "dz_control": {"video_seed": 1, "action_seed": 2, "chunk_index": i, "record": False}})
+        a = np.asarray(r["actions"])
+        if i == 0:
+            log.info("STARTUP CHECK actions sum=%.7f first=%s (%.1fs)", float(a.sum()),
+                     np.round(a[0], 5).tolist(), time.perf_counter() - t0)
+        else:
+            log.info("STARTUP WARMUP query %d (%.1fs)", i, time.perf_counter() - t0)
 
 
 def self_test(policy: InstrumentedPolicy) -> None:
@@ -354,8 +369,14 @@ def main(args: Args) -> None:
             return _orig_load_file(path, *a, **kw)
 
         ahm.load_file = _load_file
-    policy = GrootSimPolicy(embodiment_tag=EmbodimentTag("oxe_droid"), model_path=args.model_path,
-                            device="cuda", device_mesh=mesh)
+    # Load one rank at a time: loading peaks at ~137 GiB host RAM per rank, so concurrent loads
+    # would need ~2x the container memory. Construction has no collectives, so this is safe.
+    for r in range(world):
+        if rank == r:
+            policy = GrootSimPolicy(embodiment_tag=EmbodimentTag("oxe_droid"), model_path=args.model_path,
+                                    device="cuda", device_mesh=mesh)
+            gc.collect()
+        dist.barrier(group=signal_group)
     ah = policy.trained_model.action_head
     log.info("rank %d/%d: %d DiT blocks, cfg_scale=%s, steps=%s, default seed=%s",
              rank, world, len(ah.model.blocks), ah.cfg_scale, ah.num_inference_steps, ah.seed)
@@ -366,7 +387,12 @@ def main(args: Args) -> None:
 
     if rank == 0:
         Path(args.log_root).mkdir(parents=True, exist_ok=True)
-        wrapper = InstrumentedPolicy(policy, signal_group, os.path.join(args.log_root, "_videos"), inst, args)
+        serving = {"gpu": torch.cuda.get_device_name(0), "world_size": world,
+                   "attention_backend": os.environ["ATTENTION_BACKEND"], "dit_cache": args.enable_dit_cache,
+                   "torch": torch.__version__}
+        log.info("serving config: %s", serving)
+        wrapper = InstrumentedPolicy(policy, signal_group, os.path.join(args.log_root, "_videos"), inst, args,
+                                     serving)
         if args.self_test:
             self_test(wrapper)
             return

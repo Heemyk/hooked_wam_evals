@@ -34,9 +34,12 @@ class ChunkEvent:
     instruction: str
     action_chunk: np.ndarray  # (H, 8) as returned by the server
     request_images: dict[str, np.ndarray]  # exactly what was sent
-    latency_s: float
+    latency_s: float  # sim obs -> numpy through reply decoded (= sum of client timing parts)
     control: dict[str, Any] = field(default_factory=dict)  # e.g. noise seeds
     debug: dict[str, Any] = field(default_factory=dict)  # server-side debug
+    # Client-side breakdown in seconds: obs_s (GPU->CPU copy of sim cameras), plus whatever
+    # the policy's _query reports (DreamZero: prep_s = resize, rpc_s = send -> reply).
+    timing: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,7 @@ class QueryResult:
     request_images: dict[str, np.ndarray]  # exactly what was sent, keyed by wire name
     control: dict[str, Any] = field(default_factory=dict)  # what we asked of the server (e.g. seeds)
     debug: dict[str, Any] = field(default_factory=dict)  # what the server reported back
+    timing: dict[str, float] = field(default_factory=dict)  # client-side phases, seconds
 
 
 @dataclass
@@ -99,8 +103,9 @@ class ChunkedPolicy(abc.ABC):
         event = None
         if self._chunk is None or self._k >= min(self.open_loop_horizon, len(self._chunk)):
             self._chunk_index += 1
-            o = sim_obs_to_numpy(obs)
             t0 = time.perf_counter()
+            o = sim_obs_to_numpy(obs)
+            t1 = time.perf_counter()
             q = self._query(o, instruction, self._chunk_index)
             latency = time.perf_counter() - t0
             chunk = np.asarray(q.action_chunk)
@@ -108,7 +113,8 @@ class ChunkedPolicy(abc.ABC):
                 raise ValueError(f"expected an (H, 8) action chunk, got shape {chunk.shape}")
             self._chunk, self._k = chunk, 0
             event = ChunkEvent(self._step, self._chunk_index, instruction, chunk.astype(np.float32),
-                               q.request_images, latency, q.control, q.debug)
+                               q.request_images, latency, q.control, q.debug,
+                               {"obs_s": t1 - t0, **q.timing})
         a = np.array(self._chunk[self._k], dtype=np.float32)
         if self.binarize_gripper:
             a[-1] = 1.0 if a[-1] > 0.5 else 0.0

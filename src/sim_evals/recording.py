@@ -23,6 +23,7 @@ import dataclasses
 import json
 import logging
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -106,14 +107,18 @@ class EpisodeRecorder:
         return mediapy.resize_image(img, (int(h * self.video_scale), int(w * self.video_scale)))
 
     def add_step(self, *, action: np.ndarray, chunk_index: int, step_in_chunk: int, instruction: str,
-                 state: SimState, cams: dict[str, np.ndarray]) -> None:
+                 state: SimState, cams: dict[str, np.ndarray], timing: dict[str, float]) -> None:
+        """``timing``: this step's wall-clock phases in seconds, stored as ``t_<name>`` columns,
+        plus ``t_record_s`` (this method's own cost, mostly video-frame resizing)."""
+        t0 = time.perf_counter()
         iid = self._instr.setdefault(instruction, len(self._instr))
         row = {"action": action, "chunk_index": chunk_index, "step_in_chunk": step_in_chunk,
-               "instruction_id": iid, **state}
+               "instruction_id": iid, **state, **{f"t_{k}": v for k, v in timing.items()}}
         for k, v in row.items():
             self.steps.setdefault(k, []).append(np.asarray(v))
         for k in self.frames:
             self.frames[k].append(self._frame(cams[k]))
+        self.steps.setdefault("t_record_s", []).append(np.asarray(time.perf_counter() - t0))
 
     def add_chunk(self, ev: ChunkEvent) -> None:
         self.chunks.append(ev)
@@ -128,6 +133,8 @@ class EpisodeRecorder:
                 "action_chunk": np.stack([c.action_chunk for c in self.chunks]),
                 "latency_s": np.array([c.latency_s for c in self.chunks]),
             }
+            for k in self.chunks[0].timing:  # client-side phases, as timing_<name>
+                arrays[f"timing_{k}"] = np.array([c.timing[k] for c in self.chunks])
             for seed_key in ("video_seed", "action_seed"):  # only policies that set seeds (instrumented DZ)
                 if all(seed_key in c.control for c in self.chunks):
                     arrays[seed_key] = np.array([c.control[seed_key] for c in self.chunks], np.int64)
@@ -138,7 +145,8 @@ class EpisodeRecorder:
                 for c in self.chunks:
                     f.write(json.dumps(_jsonable({"chunk_index": c.chunk_index, "step": c.step,
                                                   "instruction": c.instruction, "control": c.control,
-                                                  "debug": c.debug, "latency_s": c.latency_s})) + "\n")
+                                                  "debug": c.debug, "latency_s": c.latency_s,
+                                                  "timing": c.timing})) + "\n")
         write_json(self.dir / "meta.json",
                    {**_jsonable(meta), "instructions": {v: k for k, v in self._instr.items()}})
         for k, fr in self.frames.items():  # last: a video failure must not lose the data above

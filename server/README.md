@@ -86,6 +86,30 @@ episode (57 chunks). Without caching it is ~4× that.
   (action dimension padded to 32; 8 are used).
 - **Timesteps computed** with the cache on: 999, 986, 972, 892, 749, 535, 416, 249.
 
+## Frozen serving config (2026-12-15)
+
+All research data uses: **2x H100 80GB, CFG-parallel (rank 0 = conditional pass), attention
+backend `torch` (PyTorch SDPA), DiT cache on, torch 2.8.0+cu129** (`SERVE_*` constants in
+`modal_app.py`). Kernels set the numerics, so don't mix data across configs; every reply's
+`debug["serving"]` records the config so a dataset can be checked.
+
+Benchmark, one 30 s episode (scene 1, 450 steps, 57 queries; the cube landed in the bowl):
+
+| | A100, 1 GPU (before) | 2x H100 |
+|---|---|---|
+| Server model time per query (median) | 7.0 s | 1.67 s |
+| Client round trip per query (median) | 8.1 s | 1.71 s |
+| Wire + (de)serialisation per query | (not measured) | 0.01 s |
+| Episode wall time | ~9.5 min (est.) | 5.3 min |
+
+Where the 5.3 min went: policy 177 s (82 s of it the first two warm-up queries, since fixed by a
+3-query startup warm-up), sim stepping 111 s (0.22 s/step rendering three 720p cameras),
+recording 20 s. Steady state is ~3.7 min per episode, now about half policy and half sim.
+Cost ~$10/h (GPUs + 192 GiB memory), so ~$0.60 per episode.
+
+Loading: the two ranks load one after another (~137 GiB peak host RAM each), so the container
+needs 192 GiB, not ~280.
+
 ## Closed loop verified (2026-12-15)
 
 Modal A100 server (`modal run --detach server/modal_app.py::serve`, raw TCP tunnel) +

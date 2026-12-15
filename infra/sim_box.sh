@@ -92,12 +92,12 @@ cmd_provision() {
 }
 
 cmd_sync() {  # push code changes only (fast; no reprovision)
-  rsync -az -e "ssh -i $KEY_FILE" --exclude .venv --exclude assets --exclude runs --exclude '__pycache__' \
+  rsync -az -e "ssh -i $KEY_FILE -o StrictHostKeyChecking=accept-new" --exclude .venv --exclude assets --exclude runs --exclude '__pycache__' \
     --exclude thesis.txt --exclude .git --exclude 'infra/.sim_box' "$REPO/" "ubuntu@$(public_ip):~/sim-evals/"
 }
 
 cmd_pull() {  # fetch runs/ back to the laptop
-  rsync -az -e "ssh -i $KEY_FILE" "ubuntu@$(public_ip):~/sim-evals/runs/" "$REPO/runs/"
+  rsync -az -e "ssh -i $KEY_FILE -o StrictHostKeyChecking=accept-new" "ubuntu@$(public_ip):~/sim-evals/runs/" "$REPO/runs/"
 }
 
 case ${1:-} in

@@ -16,6 +16,7 @@ Against vLLM-Omni (not verified to tolerate extra keys) use ``instrumented=False
 from __future__ import annotations
 
 import hashlib
+import time
 import uuid
 from enum import StrEnum
 
@@ -81,6 +82,7 @@ class DreamZeroClient(ChunkedPolicy):
         self._session_id = str(uuid.uuid4())
 
     def _query(self, o: dict[str, np.ndarray], instruction: str, chunk_index: int) -> QueryResult:
+        t0 = time.perf_counter()
         imgs = {
             "observation/exterior_image_0_left": image_tools.resize_with_pad(o["ext1"], DZ_H, DZ_W),
             "observation/exterior_image_1_left": image_tools.resize_with_pad(o["ext2"], DZ_H, DZ_W),
@@ -105,10 +107,13 @@ class DreamZeroClient(ChunkedPolicy):
             control.update(video_seed=vs, action_seed=as_, record=self.record_activations,
                            chunk_index=chunk_index)
             req["dz_control"] = control
+        t1 = time.perf_counter()
         resp = self.client.infer(req)
+        t2 = time.perf_counter()
         # instrumented server returns {"actions", "debug"}; stock servers return the bare array
         actions, debug = (resp["actions"], resp["debug"]) if isinstance(resp, dict) else (resp, {})
-        return QueryResult(np.asarray(actions), imgs, control, debug)
+        # rpc_s minus the server's own total (debug["timing"]["total_s"]) = wire + (de)serialisation
+        return QueryResult(np.asarray(actions), imgs, control, debug, {"prep_s": t1 - t0, "rpc_s": t2 - t1})
 
     def close(self) -> None:
         self.client.close()

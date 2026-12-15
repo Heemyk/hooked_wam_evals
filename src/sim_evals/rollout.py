@@ -61,14 +61,19 @@ def run(spec: RolloutSpec, policy: ChunkedPolicy, run_dir: Path, run_meta: dict[
             n_steps = 0
             while n_steps < spec.max_steps and not done:
                 instr = spec.schedule.at(n_steps)
+                t0s = time.perf_counter()
                 state = capture_state(env)  # state *before* executing the action
-                out = policy.step(obs, instr)
+                cams = sim_obs_to_numpy(obs)
+                t1s = time.perf_counter()
+                out = policy.step(obs, instr)  # includes the server round trip on query steps
+                t2s = time.perf_counter()
+                obs, _, term, trunc, _ = env.step(torch.as_tensor(out.action)[None])
+                t3s = time.perf_counter()
                 if out.chunk is not None:
                     rec.add_chunk(out.chunk)
                 rec.add_step(action=out.action, chunk_index=policy.chunk_index,
-                             step_in_chunk=out.step_in_chunk, instruction=instr, state=state,
-                             cams=sim_obs_to_numpy(obs))
-                obs, _, term, trunc, _ = env.step(torch.as_tensor(out.action)[None])
+                             step_in_chunk=out.step_in_chunk, instruction=instr, state=state, cams=cams,
+                             timing={"capture_s": t1s - t0s, "policy_s": t2s - t1s, "env_s": t3s - t2s})
                 done = bool(term) or bool(trunc)
                 n_steps += 1
             # Isaac Lab auto-resets on term/trunc, so only re-read state if the episode didn't end.
@@ -80,6 +85,8 @@ def run(spec: RolloutSpec, policy: ChunkedPolicy, run_dir: Path, run_meta: dict[
                 session_id=policy.session_id, n_steps=n_steps, wall_time_s=time.time() - t0,
                 success=success,
             ))
-            log.info("ep %d done: %d steps, %.0fs, success=%s", ep, n_steps, time.time() - t0,
-                     success.success)
+            wall = time.time() - t0
+            phases = {k[2:]: float(np.sum(v)) for k, v in rec.steps.items() if k.startswith("t_")}
+            log.info("ep %d done: %d steps, %.0fs, success=%s | time by phase (s): %s", ep, n_steps, wall,
+                     success.success, {k: round(v, 1) for k, v in phases.items()})
     env.close()

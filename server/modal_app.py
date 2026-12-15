@@ -104,8 +104,17 @@ def selftest(dit_cache: bool = True):
 
 IDLE_LIMIT_S = 20 * 60  # stop if no policy query for this long (credit safety)
 
+# FROZEN SERVING CONFIG for all research data (fixed 2026-12-15). Changing any of these changes
+# kernels and therefore activations, so never mix data collected under different values. Every
+# reply's debug["serving"] records gpu / world_size / attention_backend / dit_cache for checking.
+SERVE_GPU = "H100"
+SERVE_NPROC = 2  # CFG-parallel: rank 0 = conditional pass, rank 1 = unconditional
+# 2 ranks load one after another (see server): ~137 GiB peak + the other rank resident (~15 GiB)
+SERVE_MEMORY_GIB = 192
 
-@app.function(volumes={CKPT: vol}, gpu="A100-80GB", cpu=8, memory=240 * 1024, timeout=3 * 60 * 60)
+
+@app.function(volumes={CKPT: vol}, gpu=f"{SERVE_GPU}:{SERVE_NPROC}", cpu=8, memory=SERVE_MEMORY_GIB * 1024,
+              timeout=3 * 60 * 60)
 def serve(dit_cache: bool = True):
     """Instrumented server behind a raw TCP tunnel; exits after IDLE_LIMIT_S without queries."""
     import glob
@@ -114,12 +123,13 @@ def serve(dit_cache: bool = True):
 
     stop = threading.Event()
     threading.Thread(target=_gpu_monitor, args=(stop,), daemon=True).start()
-    cmd = ["python", "-m", "torch.distributed.run", "--standalone", "--nproc_per_node=1",
+    cmd = ["python", "-m", "torch.distributed.run", "--standalone", f"--nproc_per_node={SERVE_NPROC}",
            "/root/dreamzero_instrumented.py", "--model-path", MODEL_DIR, "--port", "8000",
            "--log-root", f"{CKPT}/dz_logs"]
     if not dit_cache:
         cmd.append("--no-enable-dit-cache")
-    proc = subprocess.Popen(cmd, env={**os.environ, "CUDA_VISIBLE_DEVICES": "0"})
+    gpus = ",".join(str(i) for i in range(SERVE_NPROC))
+    proc = subprocess.Popen(cmd, env={**os.environ, "CUDA_VISIBLE_DEVICES": gpus})
     with modal.forward(8000, unencrypted=True) as tunnel:
         host, port = tunnel.tcp_socket
         print(f"POLICY_TUNNEL {host}:{port}", flush=True)
