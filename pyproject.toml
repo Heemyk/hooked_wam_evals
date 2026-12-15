@@ -1,7 +1,7 @@
 [project]
 name = "sim-evals"
 version = "0.1.0"
-description = "Add your description here"
+description = "Closed-loop WAM rollouts in Isaac Lab DROID scenes with logged noise, activations and behaviour features"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -17,6 +17,8 @@ dependencies = [
 override-dependencies = [
   "websockets>=16.0"
 ]
+# flatdict (isaaclab dep) imports pkg_resources at build time; setuptools>=81 removed it
+build-constraint-dependencies = ["setuptools<81"]
 
 [tool.uv.sources]
 torch = [
@@ -24,7 +26,6 @@ torch = [
 ]
 torchvision = {index = "pytorch-cu118", marker = "sys_platform == 'linux' or sys_platform == 'win32'"}
 isaacsim = { index = "isaac" }
-real2simeval = { workspace = true }
 openpi-client = { git = "https://github.com/Physical-Intelligence/openpi.git", subdirectory = "packages/openpi-client" }
 
 [[tool.uv.index]]
@@ -45,6 +46,9 @@ extraPaths = [
     "./submodules/IsaacLab/source/isaaclab_tasks"
 ]
 typeCheckingMode = "standard"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sim_evals"]
 
 [build-system]
 requires = ["hatchling"]

@@ -1,84 +1,63 @@
-# DROID Sim Evaluation
+# sim-evals: closed-loop WAM rollouts with logged noise, activations and behaviour
 
-This repository contains scripts for evaluating DROID policies in a simple ISAAC Sim environment.
+Research harness for probing and steering world-action models (DreamZero-DROID
+first; π0.5-DROID as the VLA control). DROID policies run zero-shot in Isaac Lab
+DROID scenes, with no sim fine-tuning. Each rollout logs four things:
 
-Here is an example rollout of a pi0-FAST-DROID policy:
+- **behaviour:** privileged sim state at 15 Hz (joints, all robot body poses,
+  object poses) → features Φ(τ): EE speed, jerk, elbow height, clearance, approach
+  direction, success;
+- **observations:** raw camera feeds plus the exact images sent to the policy;
+- **noise:** per-chunk video and action noise seeds and the noise tensors, set by
+  the client and so reproducible;
+- **activations:** per DiT block × denoising step × CFG branch × token type
+  (video / action / state), plus the imagined video latents.
 
-Scene 1
-
-![Scene 1](./docs/scene1.gif)
-
-Scene 2
-
-![Scene 2](./docs/scene2.gif)
-
-Scene 3
-
-![Scene 3](./docs/scene3.gif)
-
-The simulation is tuned to work *zero-shot* with DROID policies trained on the real-world DROID dataset, so no separate simulation data is required.
-
-**Note:** The current simulator works best for policies trained with *joint position* action space (and *not* joint velocity control). We provide examples for evaluating pi0-FAST-DROID policies trained with joint position control below.
-
-
-## Installation
-
-Clone the repo
-```bash
-git clone --recurse-submodules git@github.com:arhanjain/sim-evals.git
-cd sim-evals
+```
+src/sim_evals/
+  environments/   Isaac Lab DROID scenes (3 scenes, 2 external + wrist camera)
+  policies/       ChunkedPolicy base, RoboArena ws protocol, DreamZero + openpi clients
+  tasks.py        scenes, instructions, manner modifiers, mid-episode instruction schedule
+  sim_state.py    privileged state capture
+  recording.py    on-disk episode format (see docstring)
+  features.py     behaviour features (numpy only)
+scripts/
+  run_rollouts.py      closed-loop rollouts (sim box)
+  compute_features.py  runs → features.csv (anywhere)
+server/
+  dreamzero_instrumented.py  DreamZero server with noise control + activation hooks (GPU box)
+docs/infra.md        compute layout, AWS choices, costs, cost hygiene
 ```
 
-Install uv (see: https://github.com/astral-sh/uv#installation)
+## Quick start
 
-For example (Linux/macOS):
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-```
+1. **Policy box.** See [`server/README.md`](server/README.md).
+2. **Sim box.** See [`docs/infra.md`](docs/infra.md#sim-box-setup-ubuntu-2204-nvidia-driver--535). In short:
+   ```bash
+   uv sync && source .venv/bin/activate
+   uvx hf download owhan/DROID-sim-environments --repo-type dataset --local-dir assets
+   python scripts/run_rollouts.py --exp-name smoke --scene 1 --episodes 1 --max-steps 120
+   ```
+3. **Analysis.**
+   `python scripts/compute_features.py runs/smoke --out runs/smoke/features.csv`
 
-Create and activate virtual environment
-```bash
-uv sync
-source .venv/bin/activate
-```
+## Experiment recipes (proposal blocks)
 
-## Quick Start
+| Block | Command sketch |
+|---|---|
+| A1 dose-response | `--modifier {slower,much_slower,faster,...} --episodes 50`, one run per modifier and scene |
+| B1 noise variance | keep the same scene and instruction, vary `--base-seed`; the server logs ε_o and ε_a per chunk |
+| C1 probes, behaviour-labelled | no modifier, many seeds, server started with `--no-enable-dit-cache` |
+| C1 probes, prompt-contrast | same seeds with and without `--modifier` (paired by `--base-seed`) |
+| D3 mid-episode steer | `--modifier slower --modifier-from-step 150` |
+| Stock baseline | `--fixed-noise-seed 1140`, or `--no-instrumented` against upstream / vLLM-Omni |
 
-First, make sure you download the simulation assets into the root of this directory
-```bash
-uvx hf download owhan/DROID-sim-environments --repo-type dataset --local-dir assets
-```
+## Status
 
-Then, in a separate terminal, launch the policy server on `localhost:8000`. 
-For example, to launch a pi0-FAST-DROID policy (with joint position control),
-checkout [openpi](https://github.com/Physical-Intelligence/openpi) and use the `polaris` configs 
-```bash
-XLA_PYTHON_CLIENT_MEM_FRACTION=0.5 uv run scripts/serve_policy.py policy:checkpoint --policy.config=pi05_droid_jointpos_polaris --policy.dir=gs://openpi-assets/checkpoints/pi05_droid_jointpos
-```
-
-**Note**: We set `XLA_PYTHON_CLIENT_MEM_FRACTION=0.5` to avoid JAX hogging all the GPU memory (incase Isaac Sim is using the same GPU).
-
-Finally, run the evaluation script:
-```bash
-python run_eval.py --episodes [INT] --scene [INT] --headless
-```
-
-## Minimal Example
-
-```python
-env_cfg.set_scene(scene) # pass scene integer
-env = gym.make("DROID", cfg=env_cfg)
-
-obs, _ = env.reset()
-obs, _ = env.reset() # need second render cycle to get correctly loaded materials
-client = # Your policy of choice
-
-max_steps = env.env.max_episode_length
-for _ in tqdm(range(max_steps), desc=f"Episode"):
-    action = client.infer(obs, INSTRUCTION) # calling inference on your policy
-    action = torch.tensor(ret["action"])[None]
-    obs, _, term, trunc, _ = env.step(action)
-    if term or trunc:
-        break
-env.close()
-```
+- The env, client protocol, recorder and features were checked locally with a fake
+  policy. Nothing has run against Isaac Sim or a GPU yet.
+- `server/dreamzero_instrumented.py` was written against upstream DreamZero source
+  and is untested on a GPU. Run its `--self-test` first, and check the open
+  questions in `server/README.md`.
+- Success is a final-pose heuristic (the scenes have no success term). Check it
+  against videos.
