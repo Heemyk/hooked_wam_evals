@@ -49,20 +49,28 @@ def run(spec: RolloutSpec, policy: ChunkedPolicy, run_dir: Path, run_meta: dict[
     log.info("writing to %s", run_dir)
 
     with torch.no_grad():
-        for ep in range(spec.episodes):
-            seed = spec.base_seed + ep
+        n_var = policy.n_variants  # each seed runs once per policy variant (paired on the seed)
+        for ep in range(spec.episodes * n_var):
+            seed, variant = spec.base_seed + ep // n_var, ep % n_var
             torch.manual_seed(seed)  # sim-side randomness (gripper observation noise)
             np.random.seed(seed)
             obs, _ = env.reset()
-            policy.reset(episode_seed=seed)
+            policy.reset(episode_seed=seed, variant=variant)
             rec = EpisodeRecorder(run_dir / "episodes" / f"ep_{ep:04d}", spec.video_scale)
             t0 = time.time()
             done = False
             n_steps = 0
-            while n_steps < spec.max_steps and not done:
+            first_success = -1
+            stop_at = spec.max_steps
+            while n_steps < stop_at and not done:
                 instr = spec.schedule.at(n_steps)
                 t0s = time.perf_counter()
                 state = capture_state(env)  # state *before* executing the action
+                if first_success < 0 and success_heuristic(scene, names["object_names"],
+                                                           state["object_pos"]).success:
+                    first_success = n_steps
+                    if spec.stop_after_success_steps >= 0:
+                        stop_at = min(spec.max_steps, n_steps + spec.stop_after_success_steps)
                 cams = sim_obs_to_numpy(obs)
                 t1s = time.perf_counter()
                 out = policy.step(obs, instr)  # includes the server round trip on query steps
@@ -83,10 +91,11 @@ def run(spec: RolloutSpec, policy: ChunkedPolicy, run_dir: Path, run_meta: dict[
                 episode=ep, seed=seed, scene=spec.scene, names=names, schedule=spec.schedule.segments,
                 modifier=spec.modifier, modifier_from_step=spec.modifier_from_step,
                 session_id=policy.session_id, n_steps=n_steps, wall_time_s=time.time() - t0,
-                success=success,
+                success=success, variant=policy.variant_info(variant), first_success_step=first_success,
             ))
             wall = time.time() - t0
             phases = {k[2:]: float(np.sum(v)) for k, v in rec.steps.items() if k.startswith("t_")}
-            log.info("ep %d done: %d steps, %.0fs, success=%s | time by phase (s): %s", ep, n_steps, wall,
-                     success.success, {k: round(v, 1) for k, v in phases.items()})
+            log.info("ep %d (seed %d, %s) done: %d steps, %.0fs, success=%s (first at step %d) | "
+                     "time by phase (s): %s", ep, seed, policy.variant_info(variant), n_steps, wall,
+                     success.success, first_success, {k: round(v, 1) for k, v in phases.items()})
     env.close()

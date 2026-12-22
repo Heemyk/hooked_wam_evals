@@ -51,8 +51,9 @@ class Config:
     modifier: str | None = None  # key of tasks.MODIFIERS or free text (None = no modifier)
     modifier_from_step: int = 0
     modifier_template: str = "{base} {modifier}"
-    episodes: int = 10
-    base_seed: int = 0  # episode e uses seed base_seed + e (sim noise + policy noise)
+    episodes: int = 10  # seeds; each seed runs once per entry of cfg_scales
+    base_seed: int = 0  # seeds are base_seed, base_seed + 1, ... (sim noise + policy noise)
+    stop_after_success_steps: int = 30  # 2 s; negative = always run to max_steps
     max_steps: int = 30 * STEPS_PER_SECOND  # = the env's 30 s time limit
     # policy
     policy: PolicyKind = PolicyKind.dreamzero
@@ -64,6 +65,8 @@ class Config:
     record_activations: bool = True
     noise: NoiseMode = NoiseMode.per_chunk
     fixed_noise_seed: int = 1140  # used when noise == fixed (1140 = stock DreamZero)
+    # guidance strengths on the imagined video (DreamZero default 5); every seed runs each, paired
+    cfg_scales: tuple[float, ...] = (5.0,)
     # sim
     headless: bool = True
     device: str = "cuda:0"
@@ -74,7 +77,7 @@ def make_policy(cfg: Config) -> ChunkedPolicy:
     match cfg.policy:
         case PolicyKind.dreamzero:
             return DreamZeroClient(cfg.host, cfg.port, cfg.path, cfg.open_loop_horizon, cfg.instrumented,
-                                   cfg.record_activations, cfg.noise, cfg.fixed_noise_seed)
+                                   cfg.record_activations, cfg.noise, cfg.fixed_noise_seed, cfg.cfg_scales)
         case PolicyKind.openpi:
             return OpenPIJointPosClient(cfg.host, cfg.port, cfg.open_loop_horizon)
 
@@ -87,7 +90,7 @@ def main(cfg: Config) -> None:
     run_dir = cfg.out_root / cfg.exp_name / datetime.now().strftime("%Y%m%d-%H%M%S")
     run_dir.mkdir(parents=True, exist_ok=True)
     spec = RolloutSpec(cfg.scene, schedule, cfg.modifier, cfg.modifier_from_step, cfg.episodes,
-                       cfg.base_seed, cfg.max_steps, cfg.video_scale, cfg.device)
+                       cfg.base_seed, cfg.max_steps, cfg.video_scale, cfg.device, cfg.stop_after_success_steps)
     with isaac_app(cfg.headless, cfg.device):
         from sim_evals.rollout import run  # Isaac-dependent: only importable once the app is up
 

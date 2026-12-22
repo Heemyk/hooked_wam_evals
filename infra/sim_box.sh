@@ -74,11 +74,7 @@ cmd_launch() {
   echo "$id" > "$STATE"
   echo "launched $id; waiting for running..."
   aws_ ec2 wait instance-running --instance-ids "$id"
-  aws_ cloudwatch put-metric-alarm --alarm-name "$NAME_TAG-idle-stop" \
-    --namespace AWS/EC2 --metric-name CPUUtilization --dimensions "Name=InstanceId,Value=$id" \
-    --statistic Average --period 300 --evaluation-periods $((IDLE_MINUTES / 5)) \
-    --threshold 3 --comparison-operator LessThanThreshold \
-    --alarm-actions "arn:aws:automate:$REGION:ec2:stop"
+  idle_alarm "$id"
   echo "running at $(public_ip); idle-stop alarm after ${IDLE_MINUTES} min. Next: $0 provision"
 }
 
@@ -100,13 +96,27 @@ cmd_pull() {  # fetch runs/ back to the laptop
   rsync -az -e "ssh -i $KEY_FILE -o StrictHostKeyChecking=accept-new" "ubuntu@$(public_ip):~/sim-evals/runs/" "$REPO/runs/"
 }
 
+# Idle-stop alarm. Missing data (instance stopped) counts as not idle: otherwise CloudWatch looks
+# back past the stopped gap to idle minutes from the previous session and stops the instance
+# minutes after `start`. Re-applied (and reset to OK) on every start.
+idle_alarm() {
+  aws_ cloudwatch put-metric-alarm --alarm-name "$NAME_TAG-idle-stop" \
+    --namespace AWS/EC2 --metric-name CPUUtilization --dimensions "Name=InstanceId,Value=$1" \
+    --statistic Average --period 300 --evaluation-periods $((IDLE_MINUTES / 5)) \
+    --threshold 3 --comparison-operator LessThanThreshold --treat-missing-data notBreaching \
+    --alarm-actions "arn:aws:automate:$REGION:ec2:stop"
+  aws_ cloudwatch set-alarm-state --alarm-name "$NAME_TAG-idle-stop" --state-value OK \
+    --state-reason "instance (re)started"
+}
+
 case ${1:-} in
   launch) cmd_launch ;;
   provision) cmd_provision ;;
   sync) cmd_sync ;;
   pull) cmd_pull ;;
   start) aws_ ec2 start-instances --instance-ids "$(instance_id)" >/dev/null
-         aws_ ec2 wait instance-running --instance-ids "$(instance_id)"; echo "running at $(public_ip)" ;;
+         aws_ ec2 wait instance-running --instance-ids "$(instance_id)"; idle_alarm "$(instance_id)"
+         echo "running at $(public_ip)" ;;
   stop) aws_ ec2 stop-instances --instance-ids "$(instance_id)" --query 'StoppingInstances[0].CurrentState.Name' --output text ;;
   status) aws_ ec2 describe-instances --instance-ids "$(instance_id)" \
             --query 'Reservations[0].Instances[0].[InstanceId,InstanceType,State.Name,PublicIpAddress]' --output text ;;

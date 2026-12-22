@@ -26,6 +26,12 @@ from .nvidia_droid import NVIDIA_DROID
 
 DATA_PATH = Path(__file__).parent / "../../../assets/"
 
+# Render size of all three cameras. DreamZero receives 180x320 (resize_with_pad, same 16:9).
+# 360x640 was tried on 2026-12-22: no speed-up (5.0 env steps/s either way; rendering is not the
+# bottleneck), so this stays at 720x1280 for consistency with earlier data. Changing it changes
+# policy inputs: keep it fixed within a dataset.
+CAM_H, CAM_W = 720, 1280
+
 @configclass
 class SceneCfg(InteractiveSceneCfg):
     """Configuration for a cart-pole scene."""
@@ -40,8 +46,8 @@ class SceneCfg(InteractiveSceneCfg):
 
     external_cam = CameraCfg(
         prim_path="{ENV_REGEX_NS}/external_cam",
-        height=720,
-        width=1280,
+        height=CAM_H,
+        width=CAM_W,
         data_types=["rgb"],
         spawn=sim_utils.PinholeCameraCfg(
             focal_length=2.1,
@@ -56,8 +62,8 @@ class SceneCfg(InteractiveSceneCfg):
 
     external_cam_2 = CameraCfg(
         prim_path="{ENV_REGEX_NS}/external_cam_2",
-        height=720,
-        width=1280,
+        height=CAM_H,
+        width=CAM_W,
         data_types=["rgb"],
         spawn=sim_utils.PinholeCameraCfg(
             focal_length=2.1,
@@ -72,8 +78,8 @@ class SceneCfg(InteractiveSceneCfg):
 
     wrist_cam = CameraCfg(
         prim_path="{ENV_REGEX_NS}/robot/Gripper/Robotiq_2F_85/base_link/wrist_cam",
-        height=720,
-        width=1280,
+        height=CAM_H,
+        width=CAM_W,
         data_types=["rgb"],
         spawn=sim_utils.PinholeCameraCfg(
             focal_length=2.8,

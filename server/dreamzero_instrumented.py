@@ -36,8 +36,11 @@ only rank 0 (conditional branch) is instrumented.
 from __future__ import annotations
 
 import concurrent.futures as cf
+import collections
+import copy
 import dataclasses
 import datetime
+import enum
 import gc
 import hashlib
 import logging
@@ -63,25 +66,95 @@ from socket_test_optimized_AR import (  # noqa: E402
 )
 
 log = logging.getLogger("dz_instrumented")
-SEED_KEY = "dz_seeds"
-NO_SEED = -1  # encodes "client sent no seed" in int arrays (rank broadcast, .npz), which can't hold None
+CONTROL_KEY = "dz_control_arr"
+NO_VALUE = -1  # encodes "client didn't set this" in int arrays (rank broadcast, .npz), which can't hold None
+CFG_FIXED_POINT = 1_000_000  # cfg_scale travels as round(cfg * 1e6) in the int64 control array
+
+
+class ClampMode(enum.IntEnum):
+    """Video clamping (E2/E3): hold the imagined video to a reference plan so only actions respond."""
+
+    none = 0
+    record = 1  # store this query's video latents at each denoising timestep under clamp_tag
+    replay = 2  # feed the latents stored under clamp_tag instead of this query's own video latents
+
+
+def tag_key(tag: str) -> int:
+    """Stable positive 62-bit id for a clamp or snapshot tag (0 is reserved for "no tag")."""
+    return int.from_bytes(hashlib.blake2b(tag.encode(), digest_size=8).digest(), "little") >> 2 or 1
 
 
 @dataclasses.dataclass(frozen=True)
-class NoiseSeeds:
-    """Per-chunk noise seeds. None = the client didn't set one, so upstream's default (1140) applies."""
+class ChunkControl:
+    """Per-query research controls. None = not set by the client, so upstream behaviour applies
+    (noise seed 1140, guidance strength from the checkpoint config: 5.0)."""
 
-    video: int | None = None
-    action: int | None = None
+    video_seed: int | None = None
+    action_seed: int | None = None
+    cfg_scale: float | None = None
+    clamp: ClampMode = ClampMode.none
+    clamp_key: int = 0  # tag_key(clamp_tag); required unless clamp == none
+    # Session branching (UNTESTED on GPU as of 2026-12-22): restore the session state saved under
+    # restore_key before this query, and/or save it under snapshot_key after this query. Lets
+    # several conditions continue from one shared episode history.
+    snapshot_key: int = 0
+    restore_key: int = 0
+
+    def __post_init__(self) -> None:
+        if (self.clamp == ClampMode.none) != (self.clamp_key == 0):
+            raise ValueError(f"clamp={self.clamp.name} needs a clamp_tag exactly when clamping")
+
+    @classmethod
+    def from_request(cls, ctl: dict) -> ChunkControl:
+        mode = ClampMode[ctl.get("clamp", "none")]
+        key = lambda name: tag_key(ctl[name]) if ctl.get(name) else 0  # noqa: E731
+        return cls(ctl.get("video_seed"), ctl.get("action_seed"), ctl.get("cfg_scale"), mode,
+                   key("clamp_tag"), key("snapshot"), key("restore"))
 
     def encode(self) -> np.ndarray:
         """int64 array that survives upstream's pickle-broadcast to other ranks and tianshou Batch."""
-        return np.array([NO_SEED if s is None else s for s in (self.video, self.action)], np.int64)
+        cfg = NO_VALUE if self.cfg_scale is None else round(self.cfg_scale * CFG_FIXED_POINT)
+        vs = NO_VALUE if self.video_seed is None else self.video_seed
+        as_ = NO_VALUE if self.action_seed is None else self.action_seed
+        return np.array([vs, as_, cfg, int(self.clamp), self.clamp_key, self.snapshot_key, self.restore_key],
+                        np.int64)
 
     @classmethod
-    def decode(cls, arr: np.ndarray) -> NoiseSeeds:
-        vs, as_ = (int(v) for v in np.asarray(arr).reshape(-1)[:2])
-        return cls(None if vs == NO_SEED else vs, None if as_ == NO_SEED else as_)
+    def decode(cls, arr: np.ndarray) -> ChunkControl:
+        vs, as_, cfg, mode, key, snap, restore = (int(v) for v in np.asarray(arr).reshape(-1)[:7])
+        return cls(None if vs == NO_VALUE else vs, None if as_ == NO_VALUE else as_,
+                   None if cfg == NO_VALUE else cfg / CFG_FIXED_POINT, ClampMode(mode), key, snap, restore)
+
+
+# Action-head attributes that carry one session's history (see lazy_joint_video_action upstream)
+HEAD_SESSION_STATE = ("kv_cache1", "kv_cache_neg", "crossattn_cache", "crossattn_cache_neg", "clip_feas", "ys",
+                      "current_start_frame", "language", "skip_countdown")
+# Rank-0 wrapper attributes that carry one session's history (ARDroidRoboarenaPolicy)
+WRAPPER_SESSION_STATE = ("_frame_buffers", "_call_count", "_is_first_call", "_msg_index", "chunk_counter")
+MAX_SNAPSHOTS = 2  # KV caches are GBs each; snapshots live in host RAM
+
+
+def _copy_tree(x, device: str | torch.device | None):
+    """Deep copy of nested lists/tuples/dicts, moving tensors to device (None = keep their device)."""
+    if torch.is_tensor(x):
+        return x.detach().to(device, copy=True) if device is not None else x.detach().clone()
+    if isinstance(x, dict):
+        return {k: _copy_tree(v, device) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return type(x)(_copy_tree(v, device) for v in x)
+    return x
+
+
+def _tensor_device(x) -> torch.device | None:
+    if torch.is_tensor(x):
+        return x.device
+    if isinstance(x, dict):
+        x = list(x.values())
+    if isinstance(x, (list, tuple)):
+        for v in x:
+            if (d := _tensor_device(v)) is not None:
+                return d
+    return None
 
 
 @dataclasses.dataclass
@@ -126,6 +199,15 @@ class Instrumenter:
         self._orig_run = action_head._run_diffusion_steps
         action_head.generate_noise = self._generate_noise
         action_head._run_diffusion_steps = self._run_diffusion_steps
+        # Guidance strength per query. Upstream asserts cfg_scale != 1 with 2 ranks (one branch per
+        # GPU) and drops the negative branch at cfg 1 on 1 GPU (then crashes indexing it). We always
+        # run both branches, so strength 1 = conditional-only video update on the same serving config.
+        self.default_cfg = float(action_head.cfg_scale)
+        action_head._prepare_text_inputs = self._prepare_text_inputs
+        action_head._get_caches = self._get_caches
+        # clamp_key -> {video timestep -> noisy video latents fed to the DiT}; most recent kept
+        self.clamp_store: collections.OrderedDict[int, dict[int, torch.Tensor]] = collections.OrderedDict()
+        self.snapshots: collections.OrderedDict[int, dict[str, object]] = collections.OrderedDict()
         self.blocks[0].register_forward_pre_hook(self._block0_pre)
         for i, b in enumerate(self.blocks):
             if i in self.record_ids:
@@ -134,6 +216,9 @@ class Instrumenter:
     # -- per-chunk state -----------------------------------------------------
     def _reset_chunk(self, video_seed, action_seed, record):
         self.video_seed, self.action_seed, self.record = video_seed, action_seed, record
+        self.ctl = ChunkControl()
+        self.action_preds: list[tuple[torch.Tensor, torch.Tensor]] = []  # (cond, negative) per DiT step
+        self.clamp_misses = 0  # replay steps whose timestep the reference never computed (DiT cache)
         self.noise: dict[str, torch.Tensor] = {}
         self.split: tuple[int, int] | None = None  # (n_video, n_action)
         self.in_denoise = False
@@ -153,20 +238,43 @@ class Instrumenter:
         orig = groot_policy.lazy_joint_forward_causal
 
         def wrapped(batch, *a, **kw):
-            seeds = None
+            arr = None
             try:
-                seeds = batch.obs.__dict__.pop(SEED_KEY, None)  # tianshou Batch
+                arr = batch.obs.__dict__.pop(CONTROL_KEY, None)  # tianshou Batch
             except AttributeError:
                 if isinstance(batch.obs, dict):
-                    seeds = batch.obs.pop(SEED_KEY, None)
+                    arr = batch.obs.pop(CONTROL_KEY, None)
             if self.rank != 0:  # rank 0 already called begin_chunk with the record flag
                 self._reset_chunk(None, None, False)
-            if seeds is not None:  # None only for callers that bypass InstrumentedPolicy
-                decoded = NoiseSeeds.decode(seeds)
-                self.video_seed, self.action_seed = decoded.video, decoded.action
-            return orig(batch, *a, **kw)
+            ctl = ChunkControl() if arr is None else ChunkControl.decode(arr)  # None: bypassed wrapper
+            if ctl.clamp == ClampMode.replay and ctl.clamp_key not in self.clamp_store:
+                raise ValueError("clamp=replay but no reference recorded under this clamp_tag on this boot")
+            if ctl.restore_key and ctl.restore_key not in self.snapshots:
+                raise ValueError("restore requested but no snapshot under this tag on this boot")
+            self.ctl = ctl
+            self.video_seed, self.action_seed = ctl.video_seed, ctl.action_seed
+            # every rank combines both branches' predictions itself, so every rank sets the strength
+            self.ah.cfg_scale = self.default_cfg if ctl.cfg_scale is None else ctl.cfg_scale
+            if ctl.restore_key:  # every rank holds its own caches, so every rank restores
+                self.restore_head(ctl.restore_key)
+            out = orig(batch, *a, **kw)
+            if ctl.snapshot_key:
+                self.snapshot_head(ctl.snapshot_key)
+            return out
 
         groot_policy.lazy_joint_forward_causal = wrapped
+
+    # -- session branching (UNTESTED on GPU) ---------------------------------
+    def snapshot_head(self, key: int) -> None:
+        self.snapshots[key] = {k: _copy_tree(getattr(self.ah, k), "cpu") for k in HEAD_SESSION_STATE}
+        self.snapshots.move_to_end(key)
+        while len(self.snapshots) > MAX_SNAPSHOTS:
+            self.snapshots.popitem(last=False)
+
+    def restore_head(self, key: int) -> None:
+        device = next(self.ah.model.parameters()).device
+        for k, v in self.snapshots[key].items():
+            setattr(self.ah, k, _copy_tree(v, device if _tensor_device(v) is not None else None))
 
     # -- patches -------------------------------------------------------------
     def _generate_noise(self, shape, seed=None, device="cpu", dtype=torch.float16):
@@ -185,16 +293,46 @@ class Instrumenter:
             self.split = (self._n_video, self.noise["action"].shape[1])
         return n
 
-    def _run_diffusion_steps(self, *a, **kw):
+    def _prepare_text_inputs(self, data) -> list[tuple[torch.Tensor, torch.Tensor]]:
+        """Upstream's logic minus the cfg != 1 assert, always keeping the negative branch."""
+        pos = (data["text"], data["text_attention_mask"])
+        neg = (data["text_negative"], data["text_attention_mask_negative"])
+        if self.ah.ip_size > 1:
+            return [pos] if self.ah.ip_rank == 0 else [neg]
+        return [pos, neg]
+
+    def _get_caches(self, kv_caches_input: list) -> list:
+        """Upstream's cache selection minus the cfg != 1 assert, always keeping the negative cache."""
+        if self.ah.ip_size > 1:
+            return [kv_caches_input[0]] if self.ah.ip_rank == 0 else [kv_caches_input[1]]
+        return list(kv_caches_input[:2])
+
+    def _run_diffusion_steps(self, **kw):  # upstream always calls it with keyword arguments
         self.step += 1
         self.branch = -1
-        t = kw.get("timestep", a[1] if len(a) > 1 else None)
-        self.timesteps.append(float(t.flatten()[0]) if torch.is_tensor(t) else float("nan"))
+        t = kw["timestep"]
+        self.timesteps.append(float(t.flatten()[0]))
+        denoising = kw["action"] is not None  # vs. the KV-cache refresh passes over clean frames
+        if denoising and self.ctl.clamp != ClampMode.none:
+            tkey = int(t.flatten()[0])
+            if self.ctl.clamp == ClampMode.record:
+                ref = self.clamp_store.setdefault(self.ctl.clamp_key, {})
+                ref[tkey] = kw["noisy_input"].detach().clone()
+                self.clamp_store.move_to_end(self.ctl.clamp_key)
+                while len(self.clamp_store) > 256:  # ~2 MB of GPU memory per reference
+                    self.clamp_store.popitem(last=False)
+            elif (ref_latents := self.clamp_store[self.ctl.clamp_key].get(tkey)) is None:
+                self.clamp_misses += 1  # reference skipped this step (DiT cache): use own latents
+            else:
+                kw["noisy_input"] = ref_latents
         self.in_denoise = True
         try:
-            return self._orig_run(*a, **kw)
+            out = self._orig_run(**kw)
         finally:
             self.in_denoise = False
+        if denoising:  # after the rank exchange: out[0] = conditional, out[1] = negative branch
+            self.action_preds.append((out[0][1].detach().float(), out[1][1].detach().float()))
+        return out
 
     def _block0_pre(self, module, args):
         if self.in_denoise:
@@ -237,7 +375,14 @@ class Instrumenter:
             "split_video_action": np.array(self.split or (-1, -1)),  # (-1, -1): noise never drawn
             "seq_lens": np.array(sorted(self.seq_lens)),
         }
-        out["video_seed"], out["action_seed"] = NoiseSeeds(self.video_seed, self.action_seed).encode()
+        enc = self.ctl.encode()
+        out["video_seed"], out["action_seed"] = enc[0], enc[1]
+        out["cfg_scale"] = np.float32(self.ah.cfg_scale)
+        out["clamp_mode"] = np.int64(self.ctl.clamp)
+        out["clamp_misses"] = np.int64(self.clamp_misses)
+        if self.action_preds:  # (DiT steps, 24, 32): actions use cond only; negative is discarded upstream
+            out["action_pred_cond"] = torch.stack([c for c, _ in self.action_preds]).squeeze(1).cpu().numpy()
+            out["action_pred_neg"] = torch.stack([n for _, n in self.action_preds]).squeeze(1).cpu().numpy()
         for k, v in self.noise.items():
             out[f"noise_{k}"] = v.float().cpu().numpy()
         out["layout"] = np.array(self.layout, np.int64).reshape(-1, 4)  # (branch, step, seq_len, split_ok)
@@ -253,6 +398,17 @@ class Instrumenter:
         return out
 
 
+def action_gap(rec: dict[str, np.ndarray]) -> float | None:
+    """E2 summary: mean over DiT steps of |v_cond - v_neg| / |v_cond| on the 8 used action dims.
+    0 = the prompt doesn't change the action velocity; None when no denoising step ran."""
+    if "action_pred_cond" not in rec:
+        return None
+    c, n = rec["action_pred_cond"][..., :8], rec["action_pred_neg"][..., :8]
+    num = np.linalg.norm((c - n).reshape(len(c), -1), axis=1)
+    den = np.linalg.norm(c.reshape(len(c), -1), axis=1) + 1e-8
+    return float(np.mean(num / den))
+
+
 class InstrumentedPolicy(ARDroidRoboarenaPolicy):
     def __init__(self, groot_policy, signal_group, output_dir, inst: Instrumenter, args: Args,
                  serving: dict[str, object]):
@@ -263,11 +419,12 @@ class InstrumentedPolicy(ARDroidRoboarenaPolicy):
         self.log_root = Path(args.log_root)
         self.pool = cf.ThreadPoolExecutor(max_workers=2)
         self.chunk_counter = 0
-        self._pending_seeds = NoiseSeeds().encode()
+        self._pending_control = ChunkControl().encode()
+        self.wrapper_snapshots: collections.OrderedDict[int, dict[str, object]] = collections.OrderedDict()
 
     def _convert_observation(self, obs: dict) -> dict:
         conv = super()._convert_observation(obs)
-        conv[SEED_KEY] = self._pending_seeds
+        conv[CONTROL_KEY] = self._pending_control
         return conv
 
     def _reset_state(self, save_video: bool = True) -> None:
@@ -279,11 +436,24 @@ class InstrumentedPolicy(ARDroidRoboarenaPolicy):
         # Stock clients send no dz_control: then every field falls back to upstream behaviour.
         ctl = obs.pop("dz_control", {})
         sid = obs["session_id"]  # the server metadata declares needs_session_id=True
-        self._pending_seeds = NoiseSeeds(ctl.get("video_seed"), ctl.get("action_seed")).encode()
+        control = ChunkControl.from_request(ctl)
+        self._pending_control = control.encode()
         self.inst.begin_chunk(None, None, bool(ctl.get("record", True)))
+        if control.restore_key:  # continue the snapshotted history under this (new) session id
+            if control.restore_key not in self.wrapper_snapshots:
+                raise ValueError("restore requested but no snapshot under this tag on this boot")
+            for k, v in self.wrapper_snapshots[control.restore_key].items():
+                setattr(self, k, copy.deepcopy(v))
+            self._current_session_id = sid  # so super().infer doesn't treat it as a new session
         t0 = time.perf_counter()
         action = super().infer(obs)  # handles session change / reset; includes rank broadcast
         t1 = time.perf_counter()
+        if control.snapshot_key:
+            self.wrapper_snapshots[control.snapshot_key] = {
+                k: copy.deepcopy(getattr(self, k)) for k in WRAPPER_SESSION_STATE}
+            self.wrapper_snapshots.move_to_end(control.snapshot_key)
+            while len(self.wrapper_snapshots) > MAX_SNAPSHOTS:
+                self.wrapper_snapshots.popitem(last=False)
         k = ctl.get("chunk_index", self.chunk_counter)
         self.chunk_counter += 1
         rec = self.inst.export()
@@ -310,6 +480,9 @@ class InstrumentedPolicy(ARDroidRoboarenaPolicy):
                 "layout": rec["layout"].tolist(),
                 "split_video_action": rec["split_video_action"].tolist(),
                 "video_seed": int(rec["video_seed"]), "action_seed": int(rec["action_seed"]),
+                "cfg_scale": float(rec["cfg_scale"]), "clamp": ClampMode(int(rec["clamp_mode"])).name,
+                "clamp_misses": int(rec["clamp_misses"]),
+                "action_cond_neg_gap": action_gap(rec),
             },
         }
 
@@ -329,6 +502,8 @@ def _synthetic_obs() -> dict:
 # (gpu, world_size, attention_backend, dit_cache, compile). Value: actions_hash (see below).
 STARTUP_REFERENCE: dict[tuple[str, int, str, bool, bool], str] = {
     ("NVIDIA H100 80GB HBM3", 2, "torch", True, False): "bc96ee390b9f",  # 2 diag boots, 2026-12-21
+    # 1 rank (serve_1gpu) gave the same hash on 2026-12-22: identical to 2-rank serving on this check
+    ("NVIDIA H100 80GB HBM3", 1, "torch", True, False): "bc96ee390b9f",
 }
 
 

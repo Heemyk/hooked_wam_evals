@@ -56,6 +56,8 @@ class EpisodeMeta:
     n_steps: int
     wall_time_s: float
     success: SuccessCheck
+    variant: dict  # policy settings for this episode (ChunkedPolicy.variant_info), {} if none
+    first_success_step: int  # first step whose pre-action state passed the success check; -1 = never
 
 
 def _jsonable(x: Any) -> Any:
@@ -133,6 +135,8 @@ class EpisodeRecorder:
                 "action_chunk": np.stack([c.action_chunk for c in self.chunks]),
                 "latency_s": np.array([c.latency_s for c in self.chunks]),
             }
+            for k in self.chunks[0].request_state:  # non-image policy inputs, as state/<name>
+                arrays[f"state/{k}"] = np.stack([c.request_state[k] for c in self.chunks])
             for k in self.chunks[0].timing:  # client-side phases, as timing_<name>
                 arrays[f"timing_{k}"] = np.array([c.timing[k] for c in self.chunks])
             for seed_key in ("video_seed", "action_seed"):  # only policies that set seeds (instrumented DZ)
