@@ -39,6 +39,7 @@ import concurrent.futures as cf
 import dataclasses
 import datetime
 import gc
+import hashlib
 import logging
 import os
 import sys
@@ -99,8 +100,14 @@ class Args:
     # Upstream's WANPolicyHead.__init__ loads the ~65 GB fp32 Wan2.1 base DiT, which the DreamZero
     # checkpoint then overwrites key-for-key. Skip reading those shards (verified bit-identical actions).
     skip_base_dit: bool = True
-    # Run one seeded synthetic query before serving (warm-up + checksum vs. a reference run).
+    # Run one seeded synthetic query before serving and compare it to STARTUP_REFERENCE.
     startup_check: bool = True
+    # Upstream torch.compiles the text/image/VAE encoders and the scheduler. Compiled kernels pick
+    # among variants by timing on first use, and the image encoder's variants differ in the last
+    # bits, so outputs depended on which variant won on a given boot (actions sum 7.049 vs 6.843
+    # for the same seeds). Eager mode is bit-reproducible across boots and as fast here (~1.7 s per
+    # query on 2x H100), and skips the ~2 min compile. Keep False for research data.
+    compile: bool = False
 
 
 class Instrumenter:
@@ -318,21 +325,30 @@ def _synthetic_obs() -> dict:
     }
 
 
-def startup_check(policy: InstrumentedPolicy, n_queries: int = 3) -> None:
-    """Warm-up + checksum. Query 0 (seeds 1, 2, synthetic obs) gives the logged checksum.
-    Queries 1.. continue the same session so the later input shapes (2-frame history, longer
-    KV cache) also compile at boot; otherwise an episode's first two queries take ~40 s each.
-    Checksums differ across boots/configs (sum 6.95-7.27 seen); compare within one config only."""
-    for i in range(n_queries):
-        t0 = time.perf_counter()
-        r = policy.infer({**_synthetic_obs(), "session_id": "startup-check",
-                          "dz_control": {"video_seed": 1, "action_seed": 2, "chunk_index": i, "record": False}})
-        a = np.asarray(r["actions"])
-        if i == 0:
-            log.info("STARTUP CHECK actions sum=%.7f first=%s (%.1fs)", float(a.sum()),
-                     np.round(a[0], 5).tolist(), time.perf_counter() - t0)
-        else:
-            log.info("STARTUP WARMUP query %d (%.1fs)", i, time.perf_counter() - t0)
+# Expected startup-check result per serving config (seeds 1, 2 on _synthetic_obs). Key:
+# (gpu, world_size, attention_backend, dit_cache, compile). Value: actions_hash (see below).
+STARTUP_REFERENCE: dict[tuple[str, int, str, bool, bool], str] = {
+    ("NVIDIA H100 80GB HBM3", 2, "torch", True, False): "bc96ee390b9f",  # 2 diag boots, 2026-12-21
+}
+
+
+def actions_hash(a: np.ndarray) -> str:
+    return hashlib.sha1(np.asarray(a, np.float64).tobytes()).hexdigest()[:12]
+
+
+def startup_check(policy: InstrumentedPolicy) -> None:
+    """One seeded synthetic query; logs MATCH/MISMATCH against STARTUP_REFERENCE for this config.
+    A MISMATCH means this boot's numerics differ from the reference: don't mix its data with others."""
+    t0 = time.perf_counter()
+    r = policy.infer({**_synthetic_obs(), "session_id": "startup-check",
+                      "dz_control": {"video_seed": 1, "action_seed": 2, "chunk_index": 0, "record": False}})
+    a = np.asarray(r["actions"])
+    s = policy.serving
+    key = (s["gpu"], s["world_size"], s["attention_backend"], s["dit_cache"], s["compile"])
+    got, want = actions_hash(a), STARTUP_REFERENCE.get(key)
+    verdict = "NO REFERENCE for this config" if want is None else ("MATCH" if got == want else "MISMATCH")
+    log.info("STARTUP CHECK %s actions_hash=%s (reference %s) sum=%.7f (%.1fs)", verdict, got, want,
+             float(a.sum()), time.perf_counter() - t0)
 
 
 def self_test(policy: InstrumentedPolicy) -> None:
@@ -354,6 +370,8 @@ def main(args: Args) -> None:
     os.environ["ENABLE_DIT_CACHE"] = "true" if args.enable_dit_cache else "false"
     os.environ.setdefault("ATTENTION_BACKEND", "TE")
     torch._dynamo.config.recompile_limit = 800
+    if not args.compile:
+        torch._dynamo.config.disable = True  # upstream's torch.compile wrappers become no-ops
 
     mesh = init_mesh()
     rank, world = dist.get_rank(), dist.get_world_size()
@@ -389,7 +407,7 @@ def main(args: Args) -> None:
         Path(args.log_root).mkdir(parents=True, exist_ok=True)
         serving = {"gpu": torch.cuda.get_device_name(0), "world_size": world,
                    "attention_backend": os.environ["ATTENTION_BACKEND"], "dit_cache": args.enable_dit_cache,
-                   "torch": torch.__version__}
+                   "compile": args.compile, "torch": torch.__version__}
         log.info("serving config: %s", serving)
         wrapper = InstrumentedPolicy(policy, signal_group, os.path.join(args.log_root, "_videos"), inst, args,
                                      serving)
