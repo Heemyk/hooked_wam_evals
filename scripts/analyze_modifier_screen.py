@@ -148,6 +148,32 @@ def main(sweep_dir: tyro.conf.Positional[Path]) -> None:
     for m in sorted(agg):
         out.append(f"| {m} | " + " | ".join(cell(agg[m].get(lv, []), "dist") for lv in
                                           ["w5", "e4v5", "e4v10", "e4v25", "clamp"]) + " |")
+    # By phase (the 4 recorded states per episode: approach, before grasp, carry, before release),
+    # median instead of mean: a few states with very large effects dominate the means above.
+    phase_names = ["approach", "pre-grasp", "carry", "pre-release"]
+    chunks_of = defaultdict(set)
+    for r in rows:
+        chunks_of[r["episode"]].add(r["chunk"])
+    for r in rows:
+        r["phase"] = sorted(chunks_of[r["episode"]]).index(r["chunk"])
+    lv_phase = ["e4v5", "e4v10", "e4v15", "e4v25", "e4b10"]
+    out += ["## By phase: median paired effect on the modifier's own metric (seed-spread units)", "",
+            "Rows: modifier × phase. Median over (state, seed) units, so single extreme states don't dominate.", "",
+            "| modifier | phase | n | " + " | ".join(lv_phase) + " |", "|---|---|---|" + "---|" * len(lv_phase)]
+    for m in sorted(agg):
+        if m.endswith("_alt"):
+            continue
+        met = own.get(m, "dist")
+        for ph, phn in enumerate(phase_names):
+            cells_ = []
+            n = 0
+            for lv in lv_phase:
+                e = [eff(r, met) for r in agg[m].get(lv, []) if r["phase"] == ph]
+                e = [x for x in e if math.isfinite(x)]
+                n = max(n, len(e))
+                cells_.append(f"{np.median(e):+.2f}" if e else "–")
+            out.append(f"| {m} | {phn} | {n} | " + " | ".join(cells_) + " |")
+    out.append("")
     ratios = defaultdict(list)
     for r in rows:
         x = (r.get("server") or {}).get("e4_mod_text_ratio")

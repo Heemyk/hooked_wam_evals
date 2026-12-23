@@ -21,11 +21,12 @@ DreamZero's text guidance strength (default 5) and nothing else, the robot's beh
 speed, path, lift height) changes by more than seed-to-seed noise.
 *Wrong if:* strength 1 and strength 5 give the same success and behaviour within the spread across
 seeds, in closed loop. *Then:* probing can run at strength 1 (half the compute).
+*Evidence (X5):* strength 1 places 20% vs 73% at 5; 3, 5, 7 alike. Supported at the low end; probing stays at 5.
 
 **H2 (language reaches actions mostly through the imagined video).** A prompt change moves the
 actions; holding the imagined video fixed (clamping) removes most of that change.
 *Wrong if:* with the video clamped, a different prompt still moves the actions by about as much as
-without clamping. *Current evidence:* supports H2 in open loop (X1), for one alternative goal prompt.
+without clamping. *Current evidence:* supports H2 in open loop (X1 for an alternative goal; X6 for all 11 modifiers: clamped change 0.03–0.04 of seed spread vs 0.3–0.75).
 
 **H3 (a manner modifier acts through the video, not directly on actions).** For a modifier that
 works at all, its effect largely disappears when the video is clamped to the unmodified plan.
@@ -37,6 +38,7 @@ untested; it needs a modifier that works (lift height or approach side are the c
 velocity moves the modifier's metric monotonically with w, before success collapses.
 *Wrong if:* the metric is not monotone in w over the range where success stays within 10 points
 of baseline, or success falls by more than 10 points before the metric moves 0.5 SD.
+*Evidence (X6, open loop):* monotone for "lift high" in carry height and partly for approach side, but small per chunk; closed loop pending (X8).
 *Note:* w = 5 is the same as simply writing the modifier into the prompt (at strength 5), so w
 must be sampled densely in single digits around 5 and then further out (e.g. 10–25), plus negative
 w (which should push the opposite way, the same as the opposite modifier).
@@ -45,6 +47,8 @@ w (which should push the opposite way, the same as the opposite modifier).
 slowly/quickly) move their metric in opposite directions from the unmodified baseline.
 *Wrong if:* both move it the same way (then the effect is "any edit to the prompt", which the
 "neutral" control also measures).
+*Evidence (X6):* fails for speed (both raise joint steps); fails for every pair just before release;
+partly holds for lift (high raises carry height, low does nothing) and side (right goes right in carry).
 
 ## Metrics (as of 2026-12-23)
 
@@ -61,41 +65,74 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
 
 ## Runs
 
-### X6: open-loop modifier screen (2026-12-23) — running; interim at 12/48 units
-- **Question:** which modifiers move the planned actions, in their own direction, under (a) the
-  modifier in the prompt at strengths 1–10, (b) E4 modifier-only guidance w = −5…25 (video, and
-  video + actions), (c) the modifier with the video clamped to the base plan? Tests H2–H5 cheaply
-  and picks what goes to closed loop (X7, X8).
-- **What ran:** `sweeps/x6_modifier_screen.toml`, job 4561218 (8 tasks), 4 recorded states per
-  validation episode (3 scenes) × 4 seeds, 174 queries per (state, seed). Tasks 1–2 died waiting
-  for their servers (8 checkpoint loads at once took >10 min; client wait raised to 30 min) and
-  were rerun as 4563199. Analysis: `scripts/analyze_modifier_screen.py`.
-- **Built-in exactness:** E4 at w = 0 and base clamped to its own plan equal base at strength 5 in
-  48/48 queries.
-- **Interim (31 of 48 units; scale = seed spread, so 1.0 = as big as changing the noise).**
-  The 12-unit reading below is superseded.
-  - **Clamping:** with the video clamped to the base plan, each modifier's action change is
-    0.04 of seed spread (0.35–0.70 unclamped). Language reaches the actions almost only through
-    the imagined video. Supports the mechanism behind H2/H3.
-  - **Approach side, best so far.** E4 on video with "from the left" moves the planned path left
-    in a clean dose-response: +0.09, 0.06, 0.21, 0.24, 0.36, 0.44, 0.50, 0.57, 0.90 for
-    w = 1…15, and slightly the other way at w = −5. The alternative phrasing agrees (+0.30 at 5,
-    +0.47 at 10). "From the right" is weaker and only goes right at w ≥ 10 (−0.7 to −1.45, noisy).
-    H4 is supported for "left"; H5 is only partly supported (left and right are asymmetric).
-  - **Speed fails H5,** as predicted (speed is set downstream by IK/controller limits). "Slowly"
-    and "quickly" both *raise* the planned joint step under E4 video+actions (+2.0/+1.9 at
-    w = 5; +6.3/+5.6 at w = 10). It is a generic "bigger moves" effect, not a semantic one. Keep
-    speed only as a contrast.
-  - **Lift: unclear.** Large positive values at big w for "lift high" (+3.3 at w = 15) but s.e. ~2,
-    and "keep low (alt)" and "keep low" under video+actions go *up* too. A few states dominate,
-    and the chunk's lift metric depends on the phase (before or after the grasp). Needs a
-    breakdown by phase and robust statistics before deciding.
-  - **Neutral control:** "now" changes the actions as much as the real modifiers do (0.40 at
-    w = 5, 1.07 at w = 25). The *size* of the change says nothing; only the *direction* on each
-    modifier's own metric counts.
-  - **Plain prompt (modifier written in, any strength):** small effects, left and right both
-    slightly positive, so not directional. E4 isolates the modifier better than prompting.
-  - Status: interim; final reading when all 48 units are in.
+### X8: E4 closed loop (2026-12-23) — running (stage 1: seeds 0–4)
+- **Question:** in closed loop, does modifier-only guidance on the imagined video move each
+  modifier's own behaviour metric in its own direction, growing with w, before success collapses?
+  (H4, H5.) Open loop (X6) found small per-chunk effects; 55 chunks per episode may compound them.
+- **What runs:** `sweeps/x8_e4_closed_loop.toml`, job 4706345 (8 tasks × 2 RTX). 3 scenes × 5
+  seeds × 23 conditions = 345 full episodes: base (no modifier, strength 5); lift_high, keep_low,
+  from_left, from_right at w = 3, 5, 7, 10, 15 (video only); neutral "now" at w = 5, 15.
+  About 65 GPU-hours. Then extend to 10 seeds if effects are borderline.
+- **Read-out:** per condition vs base, paired by (scene, seed): success rate; lift_peak_obj_dz
+  for lift; approach_lateral_dev_m and approach_side_m for side. Check direction (high vs low,
+  left vs right), monotonicity in w, and compare with neutral at the same w.
+
+### X5: E1 closed loop, guidance strength (2026-12-23) — done
+- **Question (H1):** does guidance strength change closed-loop behaviour?
+- **What ran:** `sweeps/e1_strength.toml`, job 4564429. 3 scenes × 10 seeds × strengths 1, 3, 5,
+  7, no modifier, full 30 s episodes (120). Paired by (scene, seed); renders differ (X4r).
+- **Result:**
+
+  | strength | placed (95% CI) | never lifted | released, missed | mean time to success |
+  |---|---|---|---|---|
+  | 1 | 6/30 = 20% (10–37%) | 13 | 11 | 23.7 s |
+  | 3 | 23/30 = 77% (59–88%) | 2 | 5 | 18.8 s |
+  | 5 (default) | 22/30 = 73% (56–86%) | 1 | 6 | 18.2 s |
+  | 7 | 26/30 = 87% (70–95%) | 2 | 2 | 16.9 s |
+
+  By scene, placed at 1/3/5/7: scene 1 2/7/8/10, scene 2 1/6/5/6, scene 3 3/10/9/10.
+- **Reading:** H1 supported at the low end. Strength 1 breaks the task (it often fails to pick
+  the object up and often misses the target), so it is not "the same behaviour, cheaper": probing
+  can't run at strength 1. Strengths 3, 5 and 7 are indistinguishable on success with 30
+  episodes; 7 is slightly faster (−1.3 s, d = −0.47) and its paths are slightly more direct.
+- **Trust:** placement rule verified on validation videos; 10 seeds per scene. Remaining checks:
+  watch a sample of strength-1 failures (dashboard) to confirm the failure labels.
+- **Consequence:** E3's strength-1 arm would compare a broken policy against a working one. It
+  stays in the plan only as a cheap arm, interpreted with that caveat.
+
+### X6: open-loop modifier screen (2026-12-23) — done
+- **Question:** which modifiers move the planned actions in their own direction, under (a) the
+  modifier written into the prompt at strengths 1–10, (b) E4 modifier-only guidance w = −5…25
+  (video, and video + actions), (c) the modifier with the video clamped to the base plan?
+- **What ran:** `sweeps/x6_modifier_screen.toml`, jobs 4561218 + 4563199 (tasks 1–2 rerun:
+  their servers took >10 min to load with 8 loading at once; the client's wait is now 30 min).
+  8,352 queries: 4 recorded states (approach, pre-grasp, carry, pre-release) × 3 scenes × 4 seeds.
+  Analysis: `scripts/analyze_modifier_screen.py` (mean and by-phase median tables).
+- **Built-in exactness:** E4 at w = 0 and base clamped to its own plan reproduced base exactly in
+  384/384 queries.
+- **Results:**
+  - **Clamping.** With the video clamped to the base plan, every modifier's action change is
+    0.03–0.04 of seed spread (0.3–0.75 unclamped). Language reaches the actions almost only
+    through the imagined video (H2, and the mechanism behind H3).
+  - **Size isn't meaning.** The neutral word "now" changes the actions nearly as much as real
+    modifiers (0.36 at w = 5, 0.95 at w = 25). Only direction on a modifier's own metric counts.
+  - **Prompting (modifier written in) at any strength 1–10:** small and not directional ("left" and
+    "right" both slightly positive). E4 separates the modifier better.
+  - **Speed fails H5:** "slowly" and "quickly" both raise the planned joint step (video + actions
+    at w = 10: +5.4 and +4.9 seed spreads). Dropped from closed loop.
+  - **Before release, everything looks alike:** every modifier, opposites included, keeps the
+    gripper higher just before release (generic "don't descend yet"). Effects there say nothing.
+  - **In centimetres, directional effects are small per chunk.** "Lift high" raises the carry
+    height +1.0 cm at w = 15 and +2.5 cm at w = 25 (seed SD 0.8 cm); "keep low" does nothing
+    during the carry. "From the right" shifts the carry path right 0.2–0.8 cm (w = 5–25); "from
+    the left" shifts the approach left 0.1–0.4 cm. Alternative phrasings agree in sign but are
+    weaker.
+  - Seed-spread units are misleading for lift before release (spread ~0.1 mm) and undefined
+    during approach (spread 0): the earlier "+20 to +50" lift numbers were that artefact. Use cm.
+- **Decision:** closed-loop E4 (X8) with lift height and approach side, w = 3, 5, 7, 10, 15 on the
+  video, plus the neutral control. Speed only if we later want a deliberate negative example.
+- **Status:** current. One weakness: one planned chunk is a short window; closed loop is the
+  real test.
 
 ### X4c: control exactness with identical recorded inputs (2026-12-23) — PASSED
 - **Question:** with identical inputs, do the controls reproduce the plain run bit for bit when
@@ -178,17 +215,16 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
 
 ## Plan (in order)
 
-- **X5 E1 closed loop:** strengths 1, 3, 5, 7 with no modifier, 3 scenes × 10 seeds. Tests H1.
-  `sweeps/e1_strength.toml`, queued as job 4564429 (starts when the screen frees GPUs).
-- **X6 open-loop modifier screen (systematic rerun of X1):** every modifier pair (lift height,
-  approach side, speed) in two phrasings, plus the neutral control, at recorded states from all
-  three scenes. Arms: the modifier in the prompt at strengths 1, 3, 4, 5, 6, 7, 10; E4 modifier-only
-  guidance at w = −5, 0, 1, 2, 3, 4, 5, 6, 7, 10, 15, 25; and clamped at 5. Measures the action change
-  relative to seed spread, and each modifier's own metric on the planned chunk (forward kinematics).
-  Picks which modifiers and which w range deserve closed-loop rollouts. Tests H3–H5 cheaply.
-- **X7 E3 closed loop:** the modifiers that pass X6, at strengths 5 and 1, and clamped at 5 (plus
-  "none, clamped" as the paired control).
-- **X8 E4 closed loop:** passing modifiers over the w range X6 suggests, video-only and video+actions.
+- ~~X5 E1 closed loop~~ done. ~~X6 open-loop modifier screen~~ done.
+- **X8 E4 closed loop** (running, stage 1 of 2): lift height and approach side, w = 3, 5, 7, 10,
+  15 on the video, plus neutral. Stage 2: seeds 5–9 if effects are borderline; add w = 25 or the
+  video + actions target only for modifiers that show a direction.
+- **X7 E3 closed loop** (after X8 stage 1): the modifier written into the prompt at strength 5
+  (its video guidance equals E4 w = 5; this arm also changes the action prompt) and clamped to the
+  base plan at 5, plus "none, clamped" as the paired control. Strength 1 only as a cheap arm,
+  given X5. Modifiers: whichever X8 shows move behaviour, so the clamp test (H3) has something to
+  remove.
+- Watch samples of every condition on the dashboard (episodes and side-by-side pairs).
 
 ## Open issues to revisit
 
@@ -197,5 +233,5 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
   depend on the convention, but interpreting the direction does.
 - **Plausibility at large w.** Large E4 weights may produce implausible imagined video. Track the
   E4 ratio |v_{l+mod} − v_l| / |v_l − v_neg| logged per step, and decode some imagined frames.
-- **Strength 1 and success.** If strength 1 fails at grasping (X2 hinted so), E3's "strength 1" arm
-  measures a different behaviour, not just a weaker modifier. Check E1 first.
+- **Strength 1 and success.** Confirmed by X5: strength 1 places 20% (often never lifts the
+  object). E3's strength-1 arm compares against a broken policy; interpret with care or drop.

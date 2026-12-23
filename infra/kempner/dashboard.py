@@ -184,8 +184,12 @@ def sync_results() -> None:
                 out = subprocess.run(["rsync", "-rltz", "--no-perms", "--prune-empty-dirs", *SYNC_FILTER,
                                       f"kempner:{REMOTE_RUNS['path']}/", f"{LOCAL_RUNS}/"],
                                      capture_output=True, text=True, timeout=1800)
-                if out.returncode not in (0, 24):  # 24: files vanished mid-transfer (cells being renamed)
-                    raise RuntimeError(out.stderr.strip()[-300:])
+                # 24: files vanished mid-transfer (cells being renamed). macOS openrsync also exits 23
+                # when it can't copy the cluster's setgid directory modes; the files themselves arrive.
+                errs = [ln for ln in out.stderr.splitlines() if ln.strip() and "fchmodat" not in ln
+                        and "unable to escalate mode" not in ln]
+                if out.returncode not in (0, 24) and (out.returncode != 23 or errs):
+                    raise RuntimeError("\n".join(errs)[-300:] or out.stderr.strip()[-300:])
             sweeps = []
             for spec_path in sorted(LOCAL_RUNS.glob("*/sweep.json")):
                 d = spec_path.parent
