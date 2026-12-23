@@ -72,20 +72,30 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
   were rerun as 4563199. Analysis: `scripts/analyze_modifier_screen.py`.
 - **Built-in exactness:** E4 at w = 0 and base clamped to its own plan equal base at strength 5 in
   48/48 queries.
-- **Interim (12 of 48 units; scale = seed spread, so 1.0 = as big as changing the noise):**
-  - With the video clamped to the base plan, every modifier's action change drops to 0.03 of
-    seed spread (from 0.4–0.7 unclamped). Language acts on actions almost only through the
-    imagined video: strong support for H2/H3's mechanism. (Caveat: the action head still sees
-    its own prompt, which is evidently nearly irrelevant.)
-  - The neutral word "now" moves actions about as much as any real modifier at strength 5
-    (0.5 vs 0.4–0.7). So far, a prompt edit at w = 5 looks like "any change to the prompt" rather
-    than a semantic one. This is the danger H5 guards against.
-  - E4 on video and actions at w = 10: both "slowly" (+1.3) and "quickly" (+1.6) *increase* the
-    planned joint step. Same sign for opposites: fails H5 for speed. It looks like a generic
-    "push harder" effect.
-  - keep_low lowers the planned lift at E4 w ≥ 4 (−0.4 to −0.6, s.e. ~0.5: noise so far); lift_high
-    does nothing measurable. Left/right: nothing in its own direction yet.
-  - Status: interim; no conclusions until all 48 units are in.
+- **Interim (31 of 48 units; scale = seed spread, so 1.0 = as big as changing the noise).**
+  The 12-unit reading below is superseded.
+  - **Clamping:** with the video clamped to the base plan, each modifier's action change is
+    0.04 of seed spread (0.35–0.70 unclamped). Language reaches the actions almost only through
+    the imagined video. Supports the mechanism behind H2/H3.
+  - **Approach side, best so far.** E4 on video with "from the left" moves the planned path left
+    in a clean dose-response: +0.09, 0.06, 0.21, 0.24, 0.36, 0.44, 0.50, 0.57, 0.90 for
+    w = 1…15, and slightly the other way at w = −5. The alternative phrasing agrees (+0.30 at 5,
+    +0.47 at 10). "From the right" is weaker and only goes right at w ≥ 10 (−0.7 to −1.45, noisy).
+    H4 is supported for "left"; H5 is only partly supported (left and right are asymmetric).
+  - **Speed fails H5,** as predicted (speed is set downstream by IK/controller limits). "Slowly"
+    and "quickly" both *raise* the planned joint step under E4 video+actions (+2.0/+1.9 at
+    w = 5; +6.3/+5.6 at w = 10). It is a generic "bigger moves" effect, not a semantic one. Keep
+    speed only as a contrast.
+  - **Lift: unclear.** Large positive values at big w for "lift high" (+3.3 at w = 15) but s.e. ~2,
+    and "keep low (alt)" and "keep low" under video+actions go *up* too. A few states dominate,
+    and the chunk's lift metric depends on the phase (before or after the grasp). Needs a
+    breakdown by phase and robust statistics before deciding.
+  - **Neutral control:** "now" changes the actions as much as the real modifiers do (0.40 at
+    w = 5, 1.07 at w = 25). The *size* of the change says nothing; only the *direction* on each
+    modifier's own metric counts.
+  - **Plain prompt (modifier written in, any strength):** small effects, left and right both
+    slightly positive, so not directional. E4 isolates the modifier better than prompting.
+  - Status: interim; final reading when all 48 units are in.
 
 ### X4c: control exactness with identical recorded inputs (2026-12-23) — PASSED
 - **Question:** with identical inputs, do the controls reproduce the plain run bit for bit when
