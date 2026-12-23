@@ -21,10 +21,13 @@ from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.envs import ManagerBasedRLEnv, ManagerBasedRLEnvCfg
 from isaaclab.sensors import CameraCfg
+from isaaclab_isaacsim.physics import PhysxCfg
 
 from .nvidia_droid import NVIDIA_DROID
 
 DATA_PATH = Path(__file__).parent / "../../../assets/"
+
+# Quaternions are xyzw (Isaac Lab >= 3.0).
 
 # Render size of all three cameras. DreamZero receives 180x320 (resize_with_pad, same 16:9).
 # 360x640 was tried on 2026-12-22: no speed-up (5.0 env steps/s either way; rendering is not the
@@ -56,7 +59,7 @@ class SceneCfg(InteractiveSceneCfg):
             vertical_aperture=3.024,
         ),
         offset=CameraCfg.OffsetCfg(
-            pos=(0.05, 0.57, 0.66), rot=(-0.393, -0.195, 0.399, 0.805), convention="opengl"
+            pos=(0.05, 0.57, 0.66), rot=(-0.195, 0.399, 0.805, -0.393), convention="opengl"
         ),
     )
 
@@ -72,7 +75,7 @@ class SceneCfg(InteractiveSceneCfg):
             vertical_aperture=3.024,
         ),
         offset=CameraCfg.OffsetCfg(
-            pos=(0.05, -0.57, 0.66), rot=(0.805, 0.399, -0.195, -0.393), convention="opengl"
+            pos=(0.05, -0.57, 0.66), rot=(0.399, -0.195, -0.393, 0.805), convention="opengl"
         ),
     )
 
@@ -88,7 +91,7 @@ class SceneCfg(InteractiveSceneCfg):
             vertical_aperture=3.024,
         ),
         offset=CameraCfg.OffsetCfg(
-            pos=(0.011, -0.031, -0.074), rot=(-0.420, 0.570, 0.576, -0.409), convention="opengl"
+            pos=(0.011, -0.031, -0.074), rot=(0.570, 0.576, -0.409, -0.420), convention="opengl"
         ),
     )
 
@@ -117,7 +120,7 @@ class SceneCfg(InteractiveSceneCfg):
             print(f"Found rigid body: {name}")
             pos = child.GetAttribute("xformOp:translate").Get()
             rot = child.GetAttribute("xformOp:orient").Get()
-            rot = (rot.GetReal(), rot.GetImaginary()[0], rot.GetImaginary()[1], rot.GetImaginary()[2])
+            rot = (*rot.GetImaginary(), rot.GetReal())  # xyzw
             asset = RigidObjectCfg(
                         prim_path=f"{{ENV_REGEX_NS}}/scene/{name}",
                         spawn=None,
@@ -142,15 +145,10 @@ class BinaryJointPositionZeroToOneAction(BinaryJointPositionAction):
             # true: close, false: open
             binary_mask = actions > 0.5
         # compute the command
-        self._processed_actions = torch.where(
-            binary_mask, self._close_command, self._open_command
-        )
+        # in place, like the base class (a captured apply_actions reads this buffer)
+        self._processed_actions[:] = torch.where(binary_mask, self._close_command, self._open_command)
         if self.cfg.clip is not None:
-            self._processed_actions = torch.clamp(
-                self._processed_actions,
-                min=self._clip[:, :, 0],
-                max=self._clip[:, :, 1],
-            )
+            self._processed_actions.clamp_(min=self._clip[:, :, 0], max=self._clip[:, :, 1])
 
 
 @configclass
@@ -195,7 +193,7 @@ def arm_joint_pos(
     joint_indices = [
         i for i, name in enumerate(robot.data.joint_names) if name in joint_names
     ]
-    joint_pos = robot.data.joint_pos[0, joint_indices]
+    joint_pos = robot.data.joint_pos.torch[0, joint_indices]
     return joint_pos
 
 
@@ -207,7 +205,7 @@ def gripper_pos(
     joint_indices = [
         i for i, name in enumerate(robot.data.joint_names) if name in joint_names
     ]
-    joint_pos = robot.data.joint_pos[0, joint_indices]
+    joint_pos = robot.data.joint_pos.torch[0, joint_indices]
 
     # rescale
     joint_pos = joint_pos / (np.pi / 4)
@@ -226,7 +224,7 @@ class ObservationCfg:
             func=gripper_pos, noise=noise.GaussianNoiseCfg(std=0.05), clip=(0, 1)
         )
         external_cam = ObsTerm(
-                func=mdp.observations.image,
+                func=mdp.image_rgb,
                 params={
                     "sensor_cfg": SceneEntityCfg("external_cam"),
                     "data_type": "rgb",
@@ -234,7 +232,7 @@ class ObservationCfg:
                     }
                 )
         external_cam_2 = ObsTerm(
-                func=mdp.observations.image,
+                func=mdp.image_rgb,
                 params={
                     "sensor_cfg": SceneEntityCfg("external_cam_2"),
                     "data_type": "rgb",
@@ -242,7 +240,7 @@ class ObservationCfg:
                     }
                 )
         wrist_cam = ObsTerm(
-                func=mdp.observations.image,
+                func=mdp.image_rgb,
                 params={
                     "sensor_cfg": SceneEntityCfg("wrist_cam"),
                     "data_type": "rgb",
@@ -297,17 +295,16 @@ class EnvCfg(ManagerBasedRLEnvCfg):
     def __post_init__(self):
         self.episode_length_s = 30
 
-        self.viewer.eye = (4.5, 0.0, 6.0)
-        self.viewer.lookat = (0.0, 0.0, 0.0)
-
         self.decimation = 8
         self.sim.dt = 1 / (15 * 8)
         self.sim.render_interval = self.decimation
 
-        self.sim.physx.enable_ccd = True
-        self.sim.physx.gpu_temp_buffer_capacity = 2**30
-        self.sim.physx.gpu_heap_capacity = 2**30
-        self.sim.physx.gpu_collision_stack_size = 2**30
+        self.sim.physics = PhysxCfg(
+            enable_ccd=True,
+            gpu_temp_buffer_capacity=2**30,
+            gpu_heap_capacity=2**30,
+            gpu_collision_stack_size=2**30,
+        )
         self.rerender_on_reset = True
 
     

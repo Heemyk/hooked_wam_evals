@@ -11,6 +11,7 @@ from isaaclab.managers import SceneEntityCfg
 from isaaclab.sensors import ContactSensorCfg
 from isaaclab.sensors import CameraCfg
 import isaaclab.sim as sim_utils
+from isaaclab_isaacsim.sim.schemas import PhysxArticulationRootPropertiesCfg, PhysxRigidBodyPropertiesCfg
 import numpy as np
 import math
 import torch
@@ -22,11 +23,11 @@ NVIDIA_DROID = ArticulationCfg(
         spawn=sim_utils.UsdFileCfg(
             usd_path=str(ASSET_PATH / "franka_robotiq_2f_85_flattened.usd"),
             activate_contact_sensors=True,
-            rigid_props=sim_utils.RigidBodyPropertiesCfg(
+            rigid_props=PhysxRigidBodyPropertiesCfg(
                 disable_gravity=True,
                 max_depenetration_velocity=5.0,
             ),
-            articulation_props=sim_utils.ArticulationRootPropertiesCfg(
+            articulation_props=PhysxArticulationRootPropertiesCfg(
                 enabled_self_collisions=False,
                 solver_position_iteration_count=64,
                 solver_velocity_iteration_count=0,
@@ -34,7 +35,7 @@ NVIDIA_DROID = ArticulationCfg(
         ),
         init_state=ArticulationCfg.InitialStateCfg(
             pos=(0, 0, 0),
-            rot=(1, 0, 0, 0),
+            rot=(0, 0, 0, 1),  # xyzw
             joint_pos={
                 "panda_joint1": 0.0,
                 "panda_joint2": -1 / 5 * np.pi,
@@ -50,18 +51,19 @@ NVIDIA_DROID = ArticulationCfg(
             },
         ),
         soft_joint_pos_limit_factor=1,
+        # Limits match Isaac Lab 2.2's behaviour for implicit actuators: its `effort_limit` became
+        # the solver effort limit (now `joint_effort_limit`), and its `velocity_limit` was ignored
+        # (the USD joint limits apply), so no velocity limit is set here.
         actuators={
             "panda_shoulder": ImplicitActuatorCfg(
                 joint_names_expr=["panda_joint[1-4]"],
-                effort_limit=87.0,
-                velocity_limit=2.175,
+                joint_effort_limit=87.0,
                 stiffness=400.0,
                 damping=80.0,
             ),
             "panda_forearm": ImplicitActuatorCfg(
                 joint_names_expr=["panda_joint[5-7]"],
-                effort_limit=12.0,
-                velocity_limit=2.61,
+                joint_effort_limit=12.0,
                 stiffness=400.0,
                 damping=80.0,
             ),
@@ -69,7 +71,6 @@ NVIDIA_DROID = ArticulationCfg(
                 joint_names_expr=["finger_joint"],
                 stiffness=None,
                 damping=None,
-                velocity_limit=1.0,
             ),
         },
     )

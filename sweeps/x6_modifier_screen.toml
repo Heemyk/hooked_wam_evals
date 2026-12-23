@@ -1,0 +1,18 @@
+# X6 (docs/experiment_log.md): open-loop modifier screen, the systematic rerun of the 2026-12-21
+# screen with every modifier. Paired on (state, seed); see scripts/screen_modifiers.py.
+name = "x6-modifier-screen"
+kind = "screen"
+description = "Which modifiers move planned actions: plain prompt by strength, E4 by weight, clamped"
+episodes = [
+  "validate/cells/s1-none-w5-seed000",
+  "validate/cells/s2-none-w5-seed000",
+  "validate/cells/s3-none-w5-seed000",
+]
+seeds = 4
+strengths = [1.0, 3.0, 4.0, 5.0, 6.0, 7.0, 10.0]
+e4_w = [-5.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 10.0, 15.0, 25.0]
+e4_both_w = [5.0, 10.0]
+primary = ["lift_high", "keep_low", "from_left", "from_right", "slower", "faster", "neutral"]
+alternates = ["lift_high_alt", "keep_low_alt", "from_left_alt", "from_right_alt"]
+alt_strengths = [5.0]
+alt_e4_w = [5.0, 10.0]

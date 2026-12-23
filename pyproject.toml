@@ -3,29 +3,41 @@ name = "sim-evals"
 version = "0.1.0"
 description = "Closed-loop WAM rollouts in Isaac Lab DROID scenes with logged noise, activations and behaviour features"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12,<3.13"
 dependencies = [
   "pip>=25.0",
-  "mediapy>=1.2.4",
+  "mediapy>=1.2.7",  # 1.2.4 subclasses npt.NDArray, which numpy 2.5 forbids
   "openpi-client",
-  "isaaclab[all,isaacsim]==2.2.0",
+  # Isaac Sim 6.3: Isaac Sim 5.x's RTX renderer segfaults on NVIDIA drivers >= 590 (Kempner's
+  # RTX PRO 6000 nodes run 610). isaaclab 3.1 pins torch 2.11 / torchvision 0.26.
+  "isaaclab[isaacsim]==3.1.0; sys_platform == 'linux'",  # no macOS build; the Mac runs analysis only
+  # Direct pins so [tool.uv.sources] applies (uv ignores sources for transitive deps); cu128 has
+  # Blackwell kernels.
+  "torch==2.11.0",
+  "torchvision==0.26.0",
+  # isaacsim-core 6.3 pins this pre-release, published only on NVIDIA's index.
+  "opencv-python-headless-noffmpeg==4.14.0.94rc4; sys_platform == 'linux'",
   "tyro>=0.9.17",
   "websockets>=16.0",
 ]
 
 [tool.uv]
 override-dependencies = [
-  "websockets>=16.0"
+  "websockets>=16.0",
+  # openpi-client pins numpy<2, isaaclab 3.1 needs numpy>=2. openpi-client only uses basic ndarray
+  # serialization (msgpack_numpy) and image resizing, which numpy 2 runs unchanged.
+  "numpy>=2",
 ]
 # flatdict (isaaclab dep) imports pkg_resources at build time; setuptools>=81 removed it
 build-constraint-dependencies = ["setuptools<81"]
 
 [tool.uv.sources]
 torch = [
-  { index = "pytorch-cu118", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+  { index = "pytorch-cu128", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
 ]
-torchvision = {index = "pytorch-cu118", marker = "sys_platform == 'linux' or sys_platform == 'win32'"}
+torchvision = {index = "pytorch-cu128", marker = "sys_platform == 'linux' or sys_platform == 'win32'"}
 isaacsim = { index = "isaac" }
+opencv-python-headless-noffmpeg = { index = "isaac" }
 openpi-client = { git = "https://github.com/Physical-Intelligence/openpi.git", subdirectory = "packages/openpi-client" }
 
 [[tool.uv.index]]
@@ -35,8 +47,8 @@ explicit = true
 
 
 [[tool.uv.index]]
-name = "pytorch-cu118"
-url = "https://download.pytorch.org/whl/cu118"
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
 explicit = true
 
 [tool.basedpyright]

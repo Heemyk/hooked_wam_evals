@@ -1,0 +1,7 @@
+# Pipeline check: 1 scene x 2 strengths x 1 seed, 4 s episodes. Run with --array=0-0.
+name = "smoke"
+scenes = [1]
+cfg_scales = [5.0, 1.0]
+modifiers = ["none"]
+seeds = 1
+max_steps = 60

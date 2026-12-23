@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>sim-evals · Kempner</title>
+<style>
+  :root {
+    --bg: #0e1012; --panel: #16191d; --line: #262a30; --text: #e6e8eb; --muted: #8b929b;
+    --run: #3fb950; --pend: #d29922; --fail: #f85149; --done: #58a6ff; --bar: #2f81f7;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  header { display: flex; align-items: baseline; gap: 16px; padding: 18px 28px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  header .meta { color: var(--muted); font-size: 12px; margin-left: auto; }
+  .err { color: var(--fail); }
+  main { padding: 20px 28px; display: grid; gap: 18px; grid-template-columns: repeat(12, 1fr); }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; }
+  section h2 { margin: 0 0 12px; font-size: 12px; font-weight: 600; color: var(--muted);
+               text-transform: uppercase; letter-spacing: .06em; }
+  .span3 { grid-column: span 3; } .span4 { grid-column: span 4; } .span6 { grid-column: span 6; }
+  .span8 { grid-column: span 8; } .span12 { grid-column: span 12; }
+  .big { font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .sub { color: var(--muted); font-size: 12px; }
+  .meter { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; margin: 10px 0 4px; }
+  .meter > div { height: 100%; background: var(--bar); }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; padding: 6px 8px;
+       border-bottom: 1px solid var(--line); }
+  td { padding: 7px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  tr.click { cursor: pointer; } tr.click:hover td { background: #1c2026; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; border: 1px solid; }
+  .RUNNING { color: var(--run); } .PENDING { color: var(--pend); } .COMPLETED { color: var(--done); }
+  .FAILED, .CANCELLED, .TIMEOUT, .OUT_OF_MEMORY, .NODE_FAIL { color: var(--fail); }
+  .empty { color: var(--muted); padding: 8px 0; }
+  pre { background: #0a0c0e; border: 1px solid var(--line); border-radius: 6px; padding: 12px; margin: 0;
+        max-height: 420px; overflow: auto; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .tabs button { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 5px;
+                 padding: 2px 10px; margin-right: 4px; cursor: pointer; }
+  .tabs button.on { color: var(--text); border-color: var(--bar); }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  select, .btn { background: #0a0c0e; color: var(--text); border: 1px solid var(--line); border-radius: 5px;
+                 padding: 3px 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .scroll { max-height: 460px; overflow: auto; }
+  th.sort { cursor: pointer; } th.sort:hover { color: var(--text); }
+  .ok { color: var(--run); } .no { color: var(--fail); } .weak { color: var(--muted); }
+  .d1 { color: #e3b341; } .d2 { color: #f0883e; font-weight: 600; }
+  .vids { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .vids video, .pair video { width: 100%; border-radius: 6px; background: #000; }
+  .pair { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+  .pair .lab { font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+  .pair .cur .lab { color: var(--bar); }
+  .kv { display: grid; grid-template-columns: repeat(6, auto); gap: 2px 18px; font-size: 12px; margin: 8px 0; }
+  .kv span:nth-child(odd) { color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>sim-evals · Kempner cluster</h1>
+  <span class="sub">account kempner_ba_lab · user akalam · read-only</span>
+  <span class="meta" id="meta">loading…</span>
+</header>
+<main>
+  <section class="span3"><h2>My GPUs held now</h2><div id="mine"></div></section>
+  <section class="span3"><h2>Lab GPUs held now</h2><div id="lab"></div></section>
+  <section class="span3"><h2>My GPU-hours</h2><div id="myhours"></div></section>
+  <section class="span3"><h2>Fairshare</h2><div id="share"></div></section>
+
+  <section class="span12"><h2>Queue</h2><div id="queue"></div></section>
+  <section class="span12"><h2>Sweeps</h2><div id="sweeps"></div></section>
+  <section class="span12" id="results">
+    <h2>Results</h2>
+    <div class="row"><div class="tabs" id="rtabs"></div><span class="sub" id="rmeta"></span>
+      <button class="btn" id="syncnow">sync now</button></div>
+    <div class="sub" id="rdesc" style="margin-bottom:8px"></div>
+    <div class="scroll" id="rsummary"></div>
+  </section>
+  <section class="span12" id="episodes">
+    <h2>Episodes · click one to watch it</h2>
+    <div class="row">
+      <label class="sub">scene <select id="fscene"></select></label>
+      <label class="sub">condition <select id="fcond"></select></label>
+      <label class="sub">outcome <select id="fout"><option value="">all</option>
+        <option value="1">success</option><option value="0">failure</option></select></label>
+      <span class="sub" id="ecount"></span>
+    </div>
+    <div class="scroll" id="etable"></div>
+  </section>
+  <section class="span12" id="player" hidden>
+    <h2 id="ptitle">Episode</h2>
+    <div class="sub" id="pinstr"></div>
+    <div class="kv" id="pkv"></div>
+    <div class="row"><button class="btn" id="pplay">play / pause</button>
+      <input type="range" id="pseek" min="0" max="1000" value="0" style="flex:1">
+      <span class="sub" id="ptime"></span></div>
+    <div class="vids" id="pvids"></div>
+    <div class="sub" style="margin-top:14px">Same scene and seed under every condition (paired: same sim seed and policy noise), exterior camera 1</div>
+    <div class="pair" id="ppair"></div>
+  </section>
+  <section class="span8"><h2>Recent jobs (3 days) · click a row for its log</h2><div id="hist"></div></section>
+  <section class="span4">
+    <h2>Lab GPU-hours by user</h2>
+    <div class="tabs" id="tabs"></div>
+    <div id="labusers" style="margin-top:10px"></div>
+  </section>
+  <section class="span12" id="logbox" hidden><h2 id="logtitle">Log</h2><pre id="log"></pre></section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fmt = (x, d = 1) => Number(x).toLocaleString(undefined, {maximumFractionDigits: d});
+let days = "7", state = {};
+
+function meter(used, cap, label) {
+  const pct = Math.min(100, 100 * used / cap);
+  return `<div class="big">${used}<span class="sub"> / ${cap}</span></div>
+          <div class="meter"><div style="width:${pct}%"></div></div><div class="sub">${label}</div>`;
+}
+function table(cols, rows, onclick) {
+  if (!rows.length) return `<div class="empty">none</div>`;
+  return `<table><tr>${cols.map(c => `<th>${c[0]}</th>`).join("")}</tr>${rows.map(r =>
+    `<tr${onclick ? ` class="click" data-job="${esc(r.id)}"` : ""}>${cols.map(c => `<td>${c[1](r)}</td>`).join("")}</tr>`
+  ).join("")}</table>`;
+}
+const pill = s => `<span class="pill ${esc(s)}">${esc(s)}</span>`;
+
+function render() {
+  const s = state;
+  $("meta").innerHTML = s.error ? `<span class="err">${esc(s.error)}</span> · ${esc(s.updated)}`
+                                : `updated ${esc(s.updated)} · refreshes every 60 s`;
+  if (!s.queue) return;
+  $("mine").innerHTML = meter(s.held, s.user_cap, "kempner + h100 + h200 + rtx (per-user cap 16)");
+  $("lab").innerHTML = meter(s.lab_held, s.lab_cap, "kempner_ba_lab across capped partitions (cap 96)");
+  const r = s.reports || {};
+  const me = d => ((r[d]?.users || []).find(u => u[0] === "akalam") || [0, 0])[1];
+  $("myhours").innerHTML = `<div class="big">${fmt(me("7"))}</div>
+    <div class="sub">last 7 days · 24 h: ${fmt(me("1"))} · 30 d: ${fmt(me("30"))} (sreport, hourly)</div>
+    <div class="sub">jobs in the last 3 days: ${fmt(s.my_gpu_h_3d, 2)} GPU-h (sacct, live)</div>
+    <div class="sub" style="margin-top:6px">lab 30 d: ${fmt(r["30"]?.lab_gpu_h || 0, 0)} GPU-h ·
+      my share ${r["30"]?.lab_gpu_h ? fmt(100 * me("30") / r["30"].lab_gpu_h) : 0}%</div>`;
+  $("share").innerHTML = (s.share || []).map(a =>
+    `<div style="display:flex;justify-content:space-between"><span>${esc(a.account)}</span>
+     <b>${fmt(a.fairshare, 3)}</b></div>`).join("") +
+    `<div class="sub" style="margin-top:6px">~1 = under-served (high priority), ~0 = over-served</div>`;
+  $("queue").innerHTML = table([
+    ["Job", j => esc(j.id)], ["Name", j => esc(j.name)], ["State", j => pill(j.state)],
+    ["Partition", j => esc(j.partition)], ["GPUs", j => j.gpus], ["Time", j => esc(j.time)],
+    ["Limit", j => esc(j.limit)], ["Node / reason", j => esc(j.where)],
+    ["Expected start", j => j.state === "PENDING" ? esc(j.start) : ""],
+  ], s.queue, true);
+  $("sweeps").innerHTML = table([
+    ["Sweep", w => esc(w.name)],
+    ["Progress", w => `<div class="meter" style="width:260px;margin:0"><div style="width:${100 * w.done / w.total}%"></div></div>`],
+    ["Done", w => `${w.done} / ${w.total}`], ["In progress", w => w.running],
+  ], s.sweeps || []);
+  $("hist").innerHTML = table([
+    ["Job", j => esc(j.id)], ["Name", j => esc(j.name)], ["State", j => pill(j.state)],
+    ["Partition", j => esc(j.partition)], ["GPUs", j => j.gpus], ["Elapsed h", j => fmt(j.elapsed_h, 2)],
+    ["GPU-h", j => fmt(j.gpu_h, 2)], ["Start", j => esc(j.start)], ["Exit", j => esc(j.exit)],
+  ], (s.history || []).slice(0, 40), true);
+  $("tabs").innerHTML = ["1", "7", "30"].map(d =>
+    `<button class="${d === days ? "on" : ""}" data-days="${d}">${d === "1" ? "24 h" : d + " d"}</button>`).join("");
+  const rep = r[days] || {users: [], lab_gpu_h: 0};
+  $("labusers").innerHTML = `<div class="sub">lab total ${fmt(rep.lab_gpu_h, 0)} GPU-h</div>` + table([
+    ["User", u => u[0] === "akalam" ? `<b>${esc(u[0])}</b>` : esc(u[0])], ["GPU-h", u => fmt(u[1], 0)],
+    ["Share", u => rep.lab_gpu_h ? fmt(100 * u[1] / rep.lab_gpu_h) + "%" : "–"],
+  ], rep.users.filter(u => u[1] > 0 || u[0] === "akalam"));
+}
+
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-days]");
+  if (b) { days = b.dataset.days; render(); return; }
+  const row = e.target.closest("tr[data-job]");
+  if (!row) return;
+  const id = row.dataset.job.split(".")[0];
+  $("logbox").hidden = false; $("logtitle").textContent = `Log · job ${id}`; $("log").textContent = "loading…";
+  $("log").textContent = await (await fetch(`/api/log?job=${encodeURIComponent(id)}`)).text();
+  $("logbox").scrollIntoView({behavior: "smooth"});
+});
+
+async function refresh() {
+  try { state = await (await fetch("/api/state")).json(); } catch (e) { state = {error: "dashboard server down"}; }
+  render();
+}
+refresh(); setInterval(refresh, 30000);
+
+// ---------------- results ----------------
+const METRICS = [
+  ["time_to_success_s", "time to success (s)", 1], ["lift_peak_obj_dz", "lift peak (m)", 3],
+  ["approach_lateral_dev_m", "approach lateral (m, +left)", 3], ["approach_side_m", "approach side (m)", 3],
+  ["cmd_joint_step_mean", "cmd joint step (rad)", 4], ["ee_speed_mean", "EE speed (m/s)", 3],
+  ["jerk_sq_integral", "jerk", 0], ["final_depth_m", "final depth (m)", 3],
+];
+let results = {sweeps: []}, sweep = null, cells = [], sortKey = "key", sortDir = 1, cur = null;
+const num = (x, d) => (x === null || x === undefined || Number.isNaN(x)) ? "–" : Number(x).toFixed(d);
+const dcls = d => Math.abs(d) >= 1 ? "d2" : Math.abs(d) >= 0.5 ? "d1" : "weak";
+
+async function refreshResults() {
+  try { results = await (await fetch("/api/results")).json(); } catch (e) { return; }
+  if (!sweep && results.sweeps.length) sweep = results.sweeps[results.sweeps.length - 1].name;
+  const sw = results.sweeps.find(w => w.name === sweep);
+  if (sw && sw.done !== cells.length) await loadCells();
+  renderResults();
+}
+async function loadCells() {
+  cells = sweep ? await (await fetch(`/api/cells?sweep=${encodeURIComponent(sweep)}`)).json() : [];
+  const opts = (vals, all) => `<option value="">${all}</option>` + vals.map(v => `<option>${esc(v)}</option>`).join("");
+  const keep = [$("fscene").value, $("fcond").value];
+  $("fscene").innerHTML = opts([...new Set(cells.map(c => c.scene))].sort(), "all");
+  $("fcond").innerHTML = opts([...new Set(cells.map(c => c.condition))].sort(), "all");
+  [$("fscene").value, $("fcond").value] = keep;
+  renderEpisodes();
+}
+function renderResults() {
+  $("rtabs").innerHTML = results.sweeps.map(w =>
+    `<button class="${w.name === sweep ? "on" : ""}" data-sweep="${esc(w.name)}">${esc(w.name)}</button>`).join("")
+    || `<span class="empty">no synced sweeps yet</span>`;
+  $("rmeta").innerHTML = (results.error ? `<span class="err">${esc(results.error)}</span> · ` : "") +
+    `synced ${esc(results.synced || "never")} · every 5 min`;
+  const sw = results.sweeps.find(w => w.name === sweep);
+  if (!sw) { $("rsummary").innerHTML = ""; $("rdesc").textContent = ""; return; }
+  $("rdesc").textContent = `${sw.description || ""}  ·  ${sw.done} / ${sw.total} episodes finished`;
+  $("rsummary").innerHTML = `<table><tr><th>condition</th><th>n</th><th>success (95% CI)</th><th>strict</th>
+    ${METRICS.map(m => `<th>${m[1]}</th>`).join("")}</tr>` + sw.summary.map(s => `<tr>
+    <td><b>${esc(s.condition)}</b>${s.baseline ? `<div class="sub">vs ${esc(s.baseline)}</div>` : ""}</td>
+    <td>${s.n}</td><td>${s.success_k}/${s.n} = ${num(100 * s.success_rate, 0)}%
+      <span class="sub">(${num(100 * s.success_ci[0], 0)}–${num(100 * s.success_ci[1], 0)}%)</span></td>
+    <td>${num(100 * s.strict_rate, 0)}%</td>
+    ${METRICS.map(([k, , d]) => { const e = s.metrics[k] || {}; return `<td>${num(e.mean, d)}${"diff" in e ?
+      `<div class="sub ${dcls(e.d)}">${e.diff > 0 ? "+" : ""}${num(e.diff, d)} · d ${num(e.d, 2)}</div>` : ""}</td>`; }).join("")}
+    </tr>`).join("") + `</table><div class="sub" style="margin-top:6px">Under each mean: paired difference from
+    the baseline condition (same scene and seed) and effect size d = mean / SD of the differences;
+    amber |d| ≥ 0.5, orange |d| ≥ 1.</div>`;
+}
+function renderEpisodes() {
+  const fs = $("fscene").value, fc = $("fcond").value, fo = $("fout").value;
+  let rows = cells.filter(c => (!fs || String(c.scene) === fs) && (!fc || c.condition === fc) &&
+                               (!fo || String(+!!c.success) === fo));
+  rows.sort((a, b) => (a[sortKey] > b[sortKey] ? 1 : a[sortKey] < b[sortKey] ? -1 : 0) * sortDir);
+  $("ecount").textContent = `${rows.length} episodes`;
+  const cols = [["key", "episode", r => esc(r.key)], ["scene", "scene", r => r.scene], ["seed", "seed", r => r.seed],
+    ["condition", "condition", r => esc(r.condition)],
+    ["success", "success", r => r.success ? `<span class="ok">yes</span>${r.success_strict ? "" : " <span class='sub'>(not strict)</span>"}` : `<span class="no">no</span>`],
+    ...METRICS.map(([k, label, d]) => [k, label, r => num(r[k], d)])];
+  $("etable").innerHTML = `<table><tr>${cols.map(c => `<th class="sort" data-sort="${c[0]}">${c[1]}${sortKey === c[0] ? (sortDir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr>` +
+    rows.map(r => `<tr class="click" data-cell="${esc(r.key)}">${cols.map(c => `<td>${c[2](r)}</td>`).join("")}</tr>`).join("") + `</table>`;
+}
+const vsrc = (key, cam) => `/files/${encodeURIComponent(sweep)}/cells/${encodeURIComponent(key)}/${cam}`;
+function openCell(key) {
+  cur = cells.find(c => c.key === key); if (!cur) return;
+  $("player").hidden = false;
+  $("ptitle").textContent = `Episode · ${cur.key}`;
+  $("pinstr").textContent = `"${cur.instruction}"  ·  condition ${cur.condition}`;
+  const kv = [["success", cur.success ? "yes" : "no"], ["strict", cur.success_strict ? "yes" : "no"],
+    ["first success (s)", num(cur.time_to_success_s, 1)], ["grasp (s)", num(cur.time_to_grasp_s, 1)],
+    ["release (s)", num(cur.time_to_release_s, 1)], ["final depth (m)", num(cur.final_depth_m, 3)],
+    ...METRICS.slice(1, 7).map(([k, l, d]) => [l, num(cur[k], d)])];
+  $("pkv").innerHTML = kv.map(([k, v]) => `<span>${esc(k)}</span><span>${esc(v)}</span>`).join("");
+  $("pvids").innerHTML = ["cam_ext1.mp4", "cam_ext2.mp4", "cam_wrist.mp4"].map(cam =>
+    `<video muted playsinline preload="auto" src="${vsrc(cur.key, cam)}"></video>`).join("");
+  const peers = cells.filter(c => c.scene === cur.scene && c.seed === cur.seed)
+                     .sort((a, b) => a.condition.localeCompare(b.condition));
+  $("ppair").innerHTML = peers.map(c => `<div class="${c.key === cur.key ? "cur" : ""}">
+    <div class="lab">${esc(c.condition)} · ${c.success ? "success" : "fail"}</div>
+    <video muted playsinline preload="metadata" src="${vsrc(c.key, "cam_ext1.mp4")}" data-cell="${esc(c.key)}"></video></div>`).join("");
+  $("player").scrollIntoView({behavior: "smooth"});
+}
+const allVids = () => [...document.querySelectorAll("#pvids video, #ppair video")];
+$("pplay").onclick = () => { const v = allVids(); const play = v[0]?.paused;
+  v.forEach(x => { x.currentTime = v[0].currentTime; play ? x.play() : x.pause(); }); };
+$("pseek").oninput = e => { const v = allVids(); const d = v[0]?.duration || 0;
+  v.forEach(x => x.currentTime = Math.min(x.duration || d, d * e.target.value / 1000)); };
+setInterval(() => { const v = allVids()[0]; if (!v || !v.duration) return;
+  $("pseek").value = 1000 * v.currentTime / v.duration;
+  $("ptime").textContent = `${v.currentTime.toFixed(1)} / ${v.duration.toFixed(1)} s · step ${Math.round(v.currentTime * 15)}`; }, 200);
+
+document.addEventListener("click", async e => {
+  const t = e.target.closest("[data-sweep]");
+  if (t) { sweep = t.dataset.sweep; cells = []; $("player").hidden = true; await loadCells(); renderResults(); return; }
+  const th = e.target.closest("th[data-sort]");
+  if (th) { sortDir = sortKey === th.dataset.sort ? -sortDir : 1; sortKey = th.dataset.sort; renderEpisodes(); return; }
+  const row = e.target.closest("tr[data-cell]");
+  if (row) { openCell(row.dataset.cell); return; }
+  const pv = e.target.closest("#ppair video[data-cell]");
+  if (pv) openCell(pv.dataset.cell);
+});
+["fscene", "fcond", "fout"].forEach(id => $(id).onchange = renderEpisodes);
+$("syncnow").onclick = async () => { await fetch("/api/sync"); $("rmeta").textContent = "syncing…";
+  setTimeout(refreshResults, 15000); };
+refreshResults(); setInterval(refreshResults, 60000);
+</script>
+</body>
+</html>

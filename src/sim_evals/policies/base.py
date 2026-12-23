@@ -81,7 +81,7 @@ class ChunkedPolicy(abc.ABC):
     def close(self) -> None:
         """Release the server connection."""
 
-    def _on_reset(self, episode_seed: int, variant: int) -> None:  # noqa: B027
+    def _on_reset(self, episode_seed: int, variant: int, base_instruction: str | None) -> None:  # noqa: B027
         pass
 
     @property
@@ -107,11 +107,13 @@ class ChunkedPolicy(abc.ABC):
     def chunk_index(self) -> int:
         return self._chunk_index
 
-    def reset(self, episode_seed: int, variant: int = 0) -> None:
+    def reset(self, episode_seed: int, variant: int = 0, base_instruction: str | None = None) -> None:
+        """`base_instruction`: the scene's unmodified instruction, for variants that also query
+        with it (video clamping, modifier-only guidance)."""
         if not 0 <= variant < self.n_variants:
             raise ValueError(f"variant {variant} not in [0, {self.n_variants})")
         self._chunk, self._k, self._chunk_index, self._step = None, 0, -1, 0
-        self._on_reset(episode_seed, variant)
+        self._on_reset(episode_seed, variant, base_instruction)
 
     def step(self, obs: dict, instruction: str) -> StepOutput:
         event = None

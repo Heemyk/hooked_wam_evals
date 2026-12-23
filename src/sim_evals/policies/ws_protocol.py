@@ -38,7 +38,7 @@ class RoboArenaWsClient:
         host: str = "localhost",
         port: int = 8000,
         path: str = "",
-        connect_timeout_s: float = 600.0,
+        connect_timeout_s: float = 1800.0,  # 8 servers loading 14B at once can take >10 min
     ) -> None:
         # path="" for upstream / instrumented server,
         # path="/v1/realtime/robot/openpi" for vLLM-Omni.

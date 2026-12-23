@@ -76,8 +76,9 @@ class Config:
 def make_policy(cfg: Config) -> ChunkedPolicy:
     match cfg.policy:
         case PolicyKind.dreamzero:
-            return DreamZeroClient(cfg.host, cfg.port, cfg.path, cfg.open_loop_horizon, cfg.instrumented,
-                                   cfg.record_activations, cfg.noise, cfg.fixed_noise_seed, cfg.cfg_scales)
+            return DreamZeroClient.from_cfg_scales(
+                cfg.host, cfg.port, cfg.path, cfg.open_loop_horizon, cfg.instrumented, cfg.record_activations,
+                cfg.noise, cfg.fixed_noise_seed, cfg_scales=cfg.cfg_scales)
         case PolicyKind.openpi:
             return OpenPIJointPosClient(cfg.host, cfg.port, cfg.open_loop_horizon)
 

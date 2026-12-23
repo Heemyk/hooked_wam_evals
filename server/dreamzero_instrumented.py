@@ -13,6 +13,10 @@ websocket protocol, same 180x320 / 3-camera / joint-position contract), plus:
    and CFG branch. Pooled means by default; full action tokens optionally.
 4. **Imagined future.** The predicted video latents per chunk (decode offline
    with the Wan VAE).
+5. **Research controls (dz_control).** Guidance strength per query; video clamping
+   (record a plan, replay it); session snapshot/restore; and E4 modifier-only guidance,
+   a third branch on the prompt-plus-modifier: video velocity
+   v_neg + s(v_l - v_neg) + w(v_{l+mod} - v_l), optionally actions a_l + w(a_{l+mod} - a_l).
 
 Records go to ``<log_root>/<session_id>/chunk_XXXX.npz`` (written on a background
 thread) and the path is returned to the client in ``debug``.
@@ -67,6 +71,7 @@ from socket_test_optimized_AR import (  # noqa: E402
 
 log = logging.getLogger("dz_instrumented")
 CONTROL_KEY = "dz_control_arr"
+MOD_PROMPT_KEY = "dz_mod_prompt"  # E4's prompt-plus-modifier, carried in the converted obs to every rank
 NO_VALUE = -1  # encodes "client didn't set this" in int arrays (rank broadcast, .npz), which can't hold None
 CFG_FIXED_POINT = 1_000_000  # cfg_scale travels as round(cfg * 1e6) in the int64 control array
 
@@ -99,31 +104,46 @@ class ChunkControl:
     # several conditions continue from one shared episode history.
     snapshot_key: int = 0
     restore_key: int = 0
+    # E4: weight w of the modifier-only direction (v_{l+mod} - v_l); None = off. mod_actions also
+    # applies it to the action velocity (a_l + w(a_{l+mod} - a_l)); otherwise video only.
+    mod_w: float | None = None
+    mod_actions: bool = False
 
     def __post_init__(self) -> None:
         if (self.clamp == ClampMode.none) != (self.clamp_key == 0):
             raise ValueError(f"clamp={self.clamp.name} needs a clamp_tag exactly when clamping")
+        if self.mod_w is not None and self.clamp != ClampMode.none:
+            raise ValueError("E4 (mod_w) and video clamping can't be combined")
 
     @classmethod
     def from_request(cls, ctl: dict) -> ChunkControl:
         mode = ClampMode[ctl.get("clamp", "none")]
         key = lambda name: tag_key(ctl[name]) if ctl.get(name) else 0  # noqa: E731
+        mod_w = ctl.get("mod_w")
+        if mod_w is not None and not ctl.get("mod_prompt"):
+            raise ValueError("mod_w needs mod_prompt (the instruction with the modifier)")
+        target = ctl.get("mod_target", "video")
+        if target not in ("video", "both"):
+            raise ValueError(f"mod_target must be 'video' or 'both', got {target!r}")
         return cls(ctl.get("video_seed"), ctl.get("action_seed"), ctl.get("cfg_scale"), mode,
-                   key("clamp_tag"), key("snapshot"), key("restore"))
+                   key("clamp_tag"), key("snapshot"), key("restore"),
+                   None if mod_w is None else float(mod_w), target == "both")
 
     def encode(self) -> np.ndarray:
         """int64 array that survives upstream's pickle-broadcast to other ranks and tianshou Batch."""
         cfg = NO_VALUE if self.cfg_scale is None else round(self.cfg_scale * CFG_FIXED_POINT)
         vs = NO_VALUE if self.video_seed is None else self.video_seed
         as_ = NO_VALUE if self.action_seed is None else self.action_seed
-        return np.array([vs, as_, cfg, int(self.clamp), self.clamp_key, self.snapshot_key, self.restore_key],
-                        np.int64)
+        mw = NO_VALUE if self.mod_w is None else round(self.mod_w * CFG_FIXED_POINT)
+        return np.array([vs, as_, cfg, int(self.clamp), self.clamp_key, self.snapshot_key, self.restore_key,
+                         mw, int(self.mod_actions)], np.int64)
 
     @classmethod
     def decode(cls, arr: np.ndarray) -> ChunkControl:
-        vs, as_, cfg, mode, key, snap, restore = (int(v) for v in np.asarray(arr).reshape(-1)[:7])
+        vs, as_, cfg, mode, key, snap, restore, mw, mact = (int(v) for v in np.asarray(arr).reshape(-1)[:9])
         return cls(None if vs == NO_VALUE else vs, None if as_ == NO_VALUE else as_,
-                   None if cfg == NO_VALUE else cfg / CFG_FIXED_POINT, ClampMode(mode), key, snap, restore)
+                   None if cfg == NO_VALUE else cfg / CFG_FIXED_POINT, ClampMode(mode), key, snap, restore,
+                   None if mw == NO_VALUE else mw / CFG_FIXED_POINT, bool(mact))
 
 
 # Action-head attributes that carry one session's history (see lazy_joint_video_action upstream)
@@ -205,6 +225,15 @@ class Instrumenter:
         self.default_cfg = float(action_head.cfg_scale)
         action_head._prepare_text_inputs = self._prepare_text_inputs
         action_head._get_caches = self._get_caches
+        # E4 third branch: its own KV / cross-attention caches (the history's keys and values depend
+        # on the prompt), created alongside upstream's whenever an E4 session starts a sequence.
+        self._orig_create_kv = action_head._create_kv_caches
+        self._orig_create_ca = action_head._create_crossattn_caches
+        action_head._create_kv_caches = self._create_kv_caches
+        action_head._create_crossattn_caches = self._create_crossattn_caches
+        self.mod_kv = None
+        self.mod_ca = None
+        self.in_mod_pass = False
         # clamp_key -> {video timestep -> noisy video latents fed to the DiT}; most recent kept
         self.clamp_store: collections.OrderedDict[int, dict[int, torch.Tensor]] = collections.OrderedDict()
         self.snapshots: collections.OrderedDict[int, dict[str, object]] = collections.OrderedDict()
@@ -228,6 +257,10 @@ class Instrumenter:
         self.acts: dict[tuple[int, int, int], dict[str, torch.Tensor]] = {}
         self.layout: list[tuple[int, int, int, int]] = []  # (branch, step, block0 seq_len, split_ok)
         self.seq_lens: set[int] = set()
+        self.mod_text: tuple[torch.Tensor, torch.Tensor] | None = None  # E4 prompt tokens (ids, mask)
+        self.mod_emb: torch.Tensor | None = None  # E4 prompt embedding, encoded once per chunk
+        self.action_preds_mod: list[torch.Tensor] = []  # E4 branch's action velocity per DiT step
+        self.e4_ratio: list[float] = []  # |v_{l+mod} - v_l| / |v_l - v_neg| (video) per DiT step
 
     def begin_chunk(self, video_seed=None, action_seed=None, record=True):
         self._reset_chunk(video_seed, action_seed, record)
@@ -246,7 +279,13 @@ class Instrumenter:
                     arr = batch.obs.pop(CONTROL_KEY, None)
             if self.rank != 0:  # rank 0 already called begin_chunk with the record flag
                 self._reset_chunk(None, None, False)
+            mod_prompt = batch.obs.pop(MOD_PROMPT_KEY, "") if isinstance(batch.obs, dict) else \
+                batch.obs.__dict__.pop(MOD_PROMPT_KEY, "")
             ctl = ChunkControl() if arr is None else ChunkControl.decode(arr)  # None: bypassed wrapper
+            if isinstance(mod_prompt, np.ndarray):  # tianshou Batch stores strings as object arrays
+                mod_prompt = mod_prompt.reshape(-1)[0] if mod_prompt.size else ""
+            if ctl.mod_w is not None:
+                self.mod_text = self._tokenize(groot_policy, batch.obs, str(mod_prompt))
             if ctl.clamp == ClampMode.replay and ctl.clamp_key not in self.clamp_store:
                 raise ValueError("clamp=replay but no reference recorded under this clamp_tag on this boot")
             if ctl.restore_key and ctl.restore_key not in self.snapshots:
@@ -263,6 +302,74 @@ class Instrumenter:
             return out
 
         groot_policy.lazy_joint_forward_causal = wrapped
+
+    @staticmethod
+    def _tokenize(groot_policy, obs, prompt: str) -> tuple[torch.Tensor, torch.Tensor]:
+        """Prompt tokens exactly as upstream builds them (DROID's multi-view template, umt5), by
+        running the policy's own eval transform on a copy of this query's obs with the prompt swapped."""
+        from tianshou.data import Batch
+        from groot.vla.model.n1_5.sim_policy import unsqueeze_dict_values
+
+        obs = dict(obs.items()) if not isinstance(obs, dict) else dict(obs)
+        obs = {k: (v.copy() if isinstance(v, np.ndarray) else v) for k, v in obs.items()}
+        obs["annotation.language.action_text"] = prompt
+        if not groot_policy._check_state_is_batched(obs):
+            obs = unsqueeze_dict_values(obs)
+        norm = groot_policy.apply(Batch(obs=obs)).normalized_obs
+        if isinstance(norm, Batch):
+            norm = norm.__getstate__()
+        return torch.as_tensor(norm["text"]).cuda(), torch.as_tensor(norm["text_attention_mask"]).cuda()
+
+    def _create_kv_caches(self, batch_size, dtype, device, frame_seqlen):
+        out = self._orig_create_kv(batch_size, dtype, device, frame_seqlen)
+        self.mod_kv = self._orig_create_kv(batch_size, dtype, device, frame_seqlen)[0] \
+            if self.ctl.mod_w is not None else None
+        return out
+
+    def _create_crossattn_caches(self, batch_size, dtype, device):
+        out = self._orig_create_ca(batch_size, dtype, device)
+        self.mod_ca = self._orig_create_ca(batch_size, dtype, device)[0] if self.ctl.mod_w is not None else None
+        return out
+
+    def _mod_pass(self, kw) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """One DiT pass of the E4 branch (prompt + modifier) on its own caches, as upstream's
+        _run_diffusion_steps runs each branch. Every rank runs it, so all ranks stay in step."""
+        if self.mod_kv is None or self.mod_ca is None:
+            raise ValueError("E4 must be on from a session's first chunk (its caches start with the sequence)")
+        if self.mod_emb is None:
+            self.mod_emb = self.ah.encode_prompt(*self.mod_text)
+        meta = kw["kv_cache_metadata"]
+        self.in_mod_pass = True
+        try:
+            obs_pred, act_pred, updated = self.ah.model(
+                kw["noisy_input"], kw["timestep"], action=kw["action"], timestep_action=kw["timestep_action"],
+                state=kw["state"], embodiment_id=kw["embodiment_id"], context=self.mod_emb,
+                seq_len=kw["seq_len"], y=kw["y"], clip_feature=kw["clip_feature"], kv_cache=self.mod_kv,
+                crossattn_cache=self.mod_ca, current_start_frame=meta["start_frame"])
+        finally:
+            self.in_mod_pass = False
+        if meta["update_kv_cache"]:
+            for i, u in enumerate(updated):
+                self.mod_kv[i] = u.clone()
+        return obs_pred.clone(), None if act_pred is None else act_pred.clone()
+
+    def _apply_e4(self, out: list, mod_v: torch.Tensor, mod_a: torch.Tensor | None) -> list:
+        """Rewrite the conditional prediction so upstream's combine, v_neg + s(v_cond' - v_neg),
+        equals v_neg + s(v_l - v_neg) + w(v_{l+mod} - v_l): v_cond' = v_l + (w/s)(v_{l+mod} - v_l).
+        Actions use the conditional prediction directly: a' = a_l + w(a_{l+mod} - a_l)."""
+        w, s = float(self.ctl.mod_w), float(self.ah.cfg_scale)
+        if s == 0:
+            raise ValueError("E4 needs a nonzero guidance strength")
+        (cv, ca), (nv, _) = out[0], out[1]
+        d = mod_v.float() - cv.float()
+        self.e4_ratio.append(float(d.norm() / ((cv.float() - nv.float()).norm() + 1e-8)))
+        cv2 = (cv.float() + (w / s) * d).to(cv.dtype)
+        ca2 = ca
+        if self.ctl.mod_actions and mod_a is not None:
+            ca2 = (ca.float() + w * (mod_a.float() - ca.float())).to(ca.dtype)
+        if mod_a is not None:
+            self.action_preds_mod.append(mod_a.detach().float())
+        return [(cv2, ca2), *out[1:]]
 
     # -- session branching (UNTESTED on GPU) ---------------------------------
     def snapshot_head(self, key: int) -> None:
@@ -328,14 +435,17 @@ class Instrumenter:
         self.in_denoise = True
         try:
             out = self._orig_run(**kw)
+            mod = self._mod_pass(kw) if self.ctl.mod_w is not None else None
         finally:
             self.in_denoise = False
         if denoising:  # after the rank exchange: out[0] = conditional, out[1] = negative branch
             self.action_preds.append((out[0][1].detach().float(), out[1][1].detach().float()))
+            if mod is not None:
+                out = self._apply_e4(list(out), *mod)
         return out
 
     def _block0_pre(self, module, args):
-        if self.in_denoise:
+        if self.in_denoise and not self.in_mod_pass:
             self.branch += 1  # each model call inside a step = one CFG branch (0=cond)
 
     def _branch_label(self) -> int:
@@ -343,8 +453,8 @@ class Instrumenter:
 
     def _make_hook(self, block_idx: int):
         def hook(module, inputs, output):
-            if not (self.record and self.in_denoise and self.split is not None):
-                return
+            if not (self.record and self.in_denoise and self.split is not None) or self.in_mod_pass:
+                return  # the E4 branch isn't recorded: activations stay the conditional branch's
             br = self._branch_label()
             if self.args.record_branches == "cond" and br != 0:
                 return
@@ -380,6 +490,12 @@ class Instrumenter:
         out["cfg_scale"] = np.float32(self.ah.cfg_scale)
         out["clamp_mode"] = np.int64(self.ctl.clamp)
         out["clamp_misses"] = np.int64(self.clamp_misses)
+        out["mod_w"] = np.float32(np.nan if self.ctl.mod_w is None else self.ctl.mod_w)
+        out["mod_actions"] = np.int64(self.ctl.mod_actions)
+        if self.e4_ratio:
+            out["e4_mod_text_ratio"] = np.array(self.e4_ratio, np.float32)
+        if self.action_preds_mod:
+            out["action_pred_mod"] = torch.stack(self.action_preds_mod).squeeze(1).cpu().numpy()
         if self.action_preds:  # (DiT steps, 24, 32): actions use cond only; negative is discarded upstream
             out["action_pred_cond"] = torch.stack([c for c, _ in self.action_preds]).squeeze(1).cpu().numpy()
             out["action_pred_neg"] = torch.stack([n for _, n in self.action_preds]).squeeze(1).cpu().numpy()
@@ -420,11 +536,13 @@ class InstrumentedPolicy(ARDroidRoboarenaPolicy):
         self.pool = cf.ThreadPoolExecutor(max_workers=2)
         self.chunk_counter = 0
         self._pending_control = ChunkControl().encode()
+        self._pending_mod_prompt = ""
         self.wrapper_snapshots: collections.OrderedDict[int, dict[str, object]] = collections.OrderedDict()
 
     def _convert_observation(self, obs: dict) -> dict:
         conv = super()._convert_observation(obs)
         conv[CONTROL_KEY] = self._pending_control
+        conv[MOD_PROMPT_KEY] = self._pending_mod_prompt
         return conv
 
     def _reset_state(self, save_video: bool = True) -> None:
@@ -438,6 +556,7 @@ class InstrumentedPolicy(ARDroidRoboarenaPolicy):
         sid = obs["session_id"]  # the server metadata declares needs_session_id=True
         control = ChunkControl.from_request(ctl)
         self._pending_control = control.encode()
+        self._pending_mod_prompt = str(ctl.get("mod_prompt") or "")
         self.inst.begin_chunk(None, None, bool(ctl.get("record", True)))
         if control.restore_key:  # continue the snapshotted history under this (new) session id
             if control.restore_key not in self.wrapper_snapshots:
@@ -482,6 +601,9 @@ class InstrumentedPolicy(ARDroidRoboarenaPolicy):
                 "video_seed": int(rec["video_seed"]), "action_seed": int(rec["action_seed"]),
                 "cfg_scale": float(rec["cfg_scale"]), "clamp": ClampMode(int(rec["clamp_mode"])).name,
                 "clamp_misses": int(rec["clamp_misses"]),
+                "mod_w": None if control.mod_w is None else control.mod_w,
+                "mod_actions": control.mod_actions,
+                "e4_mod_text_ratio": float(np.mean(rec["e4_mod_text_ratio"])) if "e4_mod_text_ratio" in rec else None,
                 "action_cond_neg_gap": action_gap(rec),
             },
         }
@@ -504,6 +626,8 @@ STARTUP_REFERENCE: dict[tuple[str, int, str, bool, bool], str] = {
     ("NVIDIA H100 80GB HBM3", 2, "torch", True, False): "bc96ee390b9f",  # 2 diag boots, 2026-12-21
     # 1 rank (serve_1gpu) gave the same hash on 2026-12-22: identical to 2-rank serving on this check
     ("NVIDIA H100 80GB HBM3", 1, "torch", True, False): "bc96ee390b9f",
+    # Kempner kempner_rtx (torch 2.8.0+cu129): 2 boots agreed, 2026-12-22 (jobs 4530482, 4531872)
+    ("NVIDIA RTX PRO 6000 Blackwell Server Edition", 2, "torch", True, False): "6792cf052dff",
 }
 
 

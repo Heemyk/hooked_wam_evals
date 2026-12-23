@@ -1,0 +1,6 @@
+# Exactness checks for clamp arm and E4 with identical recorded inputs (scripts/check_controls.py).
+# Supersedes the closed-loop mechanics run for exactness (renders differ between resets).
+name = "check-controls"
+kind = "check"
+episode = "validate/cells/s1-none-w5-seed000"
+n_chunks = 10

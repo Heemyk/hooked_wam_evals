@@ -57,7 +57,8 @@ class EpisodeMeta:
     wall_time_s: float
     success: SuccessCheck
     variant: dict  # policy settings for this episode (ChunkedPolicy.variant_info), {} if none
-    first_success_step: int  # first step whose pre-action state passed the success check; -1 = never
+    # first step of the first placement that held HOLD_STEPS (1 s) on the pre-action state; -1 = never
+    first_success_step: int
 
 
 def _jsonable(x: Any) -> Any:
@@ -77,6 +78,7 @@ def _jsonable(x: Any) -> Any:
 
 
 def write_json(path: Path, obj: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(_jsonable(obj), indent=2))
 
 

@@ -23,7 +23,8 @@ log = logging.getLogger(__name__)
 
 @contextmanager
 def isaac_app(headless: bool = True, device: str = "cuda:0") -> Iterator[object]:
-    app = AppLauncher(headless=headless, enable_cameras=True, device=device).app
+    # Isaac Lab 3: headless unless a Kit visualizer is requested.
+    app = AppLauncher(enable_cameras=True, kit_visualizer=not headless, device=device).app
     try:
         yield app
     except BaseException:
