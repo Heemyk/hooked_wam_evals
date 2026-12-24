@@ -504,7 +504,15 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
   that make renders repeat, use them for all closed-loop sweeps.
 - **Costs measured:** plain 2.4 s per query on 2× RTX PRO 6000; E4 4.6 s (third pass on both
   GPUs); clamp arm 6.0–6.3 s (two queries plus snapshot restores). E4 at w = 10: the modifier-only
-  video direction is ~45% of the size of the text-guidance direction (a strong push).
+  video direction is ~45% of the size of the text-guidance direction. The push actually applied is
+  (w/s) times that, ~0.9 of the guidance term at w = 10, s = 5 (corrected 2026-12-24, PR #2 review;
+  the server now also reports `e4_push_ratio`).
+- **Correction (2026-12-24, PR #2 review):** this run's clamp arm with a modifier prompt (`lift_high`
+  + clamp) clamped to the wrong reference. From chunk 1 the reference restored a snapshot built
+  under the modifier prompt; upstream drops the history when the prompt changes, so the reference
+  planned as if at a first chunk. Fixed: the reference keeps its own base-prompt chain, and the
+  server flags `history_reset`. No reported result used this arm (open-loop screens are fresh
+  sessions); the planned closed-loop H3 clamp test would have.
 
 ### X3: closed-loop validation on Kempner, Isaac Sim 6 (2026-12-23) — current
 - **Question:** does the full loop work on the new stack, in all three scenes?
@@ -581,12 +589,17 @@ supported, H9's phase pattern refuted), randomised layouts (checked), storage ar
 
 ## Open issues to revisit
 
-- **From the code review (2026-12-24), not yet fixed.** (1) Replay and noise clamp modes hand
-  the stored tensor itself to the DiT (`kw["noisy_input"] = ref`), not a copy; if upstream ever
-  modifies it in place, a reference replayed twice (clampP for two modifiers) would be corrupted.
-  Add `.clone()` with the next server change and rerun the regression check. X18's clampP results
-  agree across both modifiers (0.02 seed spreads each), which argues against corruption so far.
-  (2) analyze_swap.py labels phases by chunk order within an episode; assert 4 chunks per episode
+- **Pipeline changes from the PR reviews (2026-12-24).** Server: binds 127.0.0.1 unless
+  `--host` is given; refuses a bad control on rank 0 before broadcasting it (a refusal inside the
+  forward used to stop rank 1 for good); E4 can't follow a restore; at most 3 snapshots. The
+  default path is unchanged, so the startup hash must still match. Sweeps: `.partial-*` cells are
+  never counted (none held a meta.json, so no reported number changes); a STARTUP CHECK MISMATCH
+  now stops the task; holygpu7c2313 is excluded.
+
+- **From the code review (2026-12-24).** (1) Fixed 2026-12-24: replay and noise clamp modes now
+  hand the DiT a copy of the stored tensor. Rerun the regression check with the next server
+  deploy. X18's clampP results agree across both modifiers (0.02 seed spreads each), which argues
+  against corruption before the fix. (2) analyze_swap.py labels phases by chunk order within an episode; assert 4 chunks per episode
   or carry the phase name from screen_states. (3) How upstream treats an empty prompt (X12's "")
   is unchecked.
 
