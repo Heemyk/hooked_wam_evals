@@ -48,11 +48,21 @@ There is no `Users/akalam` folder on holylabs; `Lab/akalam` is used instead.
 
 ## Why containers
 
-Compute nodes run Rocky 8.10 (glibc 2.28). Isaac Sim 5.0 wheels need glibc >= 2.35, so the sim runs
+Compute nodes run Rocky 8.10 (glibc 2.28). Isaac Sim wheels need glibc >= 2.35, so the sim runs
 inside `sim.sif` (Ubuntu 22.04 OS layer; the uv env lives on lab storage). The server runs inside
 `dreamzero.sif` (same recipe as the Modal image). Build with `kctl.sh submit build_images`
-(fakeroot works; builds go on node-local /scratch with `SINGULARITY_BIND=` cleared). The sim env uses
-torch 2.7.0+cu128: the only build with Blackwell kernels.
+(fakeroot works; builds go on node-local /scratch with `SINGULARITY_BIND=` cleared).
+
+Sim stack: Isaac Sim 6.3 / isaaclab 3.1 / Python 3.12 / torch 2.11+cu128. Isaac Sim 5.x segfaults
+in `librtx.scenedb.plugin` on the RTX nodes' driver (610.x; 5.x breaks on drivers >= 590), so do
+not downgrade. isaaclab 3.x quaternions are xyzw; `sim_state.py` still records wxyz.
+
+Container fixes in `env.sh` (all required):
+- `APPTAINERENV_{REQUESTS_CA_BUNDLE,SSL_CERT_FILE,CURL_CA_BUNDLE}`: the host exports Rocky's CA
+  path, which does not exist in Debian/Ubuntu images (downloads fail with a TLS error otherwise).
+- `VK_ICD_FILENAMES` -> `infra/kempner/nvidia_icd.json`: the host ICD names an absolute
+  `/usr/lib64` path absent in the container (`ERROR_INCOMPATIBLE_DRIVER` otherwise).
+- `/usr/share/nvidia` bound (nvoptix.bin for the RTX renderer).
 
 ## Jobs (infra/kempner/jobs/)
 
@@ -84,3 +94,10 @@ use `%4` etc. to leave headroom). Rerunning the same array resumes.
 - Ask before deleting files, rebuilding environments, downloading models, or large submissions.
 - Never reset netscratch file times to dodge the purge.
 - Cloud agents may only handle Level 1 data on the cluster (handbook ch. 30): ask the user if unsure.
+- Sweeps: submit the full array first (`--array=0-(N-1)`); it fixes the shard count in
+  `<sweep>/n_tasks`. Subset reruns (`--array=3`) then shard identically.
+- `BAD GPU on <node>` (exit 75) means uncorrectable ECC on that node: resubmit the task with
+  `--exclude=<node>`. Known bad: holygpu7c2313 (2026-12-23); every RTX job already excludes it.
+- RTX serving reference hash is `6792cf052dff` (STARTUP CHECK MATCH expected; sweep.sbatch writes the
+  verdict to `<sweep>/workers/startup-task*.txt` and stops the task on a MISMATCH); a MISMATCH means
+  don't pool that task's data.
