@@ -53,6 +53,8 @@ def spec_total(sp: dict) -> int:
     ~4 states per episode) from a sweep.json / screen_spec.json."""
     if sp.get("kind") == "check":
         return 1
+    if sp.get("kind") == "invert" and sp.get("mode") == "prompts":  # X12 queries
+        return (2 + len(sp["prompts"])) * len(sp["episodes"]) * 4 * sp["seeds"]
     if sp.get("kind") == "invert" and sp.get("mode") == "swap":  # X18 queries
         return (4 + 3 * len(sp["swap_modifiers"])) * len(sp["episodes"]) * 4 * sp["seeds"]
     if sp.get("kind") == "invert":  # queries

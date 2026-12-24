@@ -1,0 +1,12 @@
+# X12: does language matter at all here? (CAG, ReSteer). Open loop at the X6 states, 4 seeds:
+# action change under each prompt vs the base prompt, in units of the seed-to-seed spread, by phase.
+# 48 units x 6 queries = 288 queries (~1 GPU-h). The scene's source/target fill {source}/{target}
+# ({target} = the instruction's last word: bowl, mug, bin).
+# Run with --array=0-0. Analysed by scripts/analyze_swap.py (shift_pr0..3).
+kind = "invert"
+mode = "prompts"
+name = "x12-prompt-controls"
+description = "Empty, counterfactual, unrelated and neutral prompts vs the base prompt, open loop"
+episodes = ["validate/cells/s1-none-w5-seed000", "validate/cells/s2-none-w5-seed000", "validate/cells/s3-none-w5-seed000"]
+seeds = 4
+prompts = ["", "pick up the {target}", "wave at the camera", "{base} now"]

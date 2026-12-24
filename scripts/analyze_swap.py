@@ -56,6 +56,8 @@ def main(sweep: Path) -> None:
     mods = sorted({n[2:] for q in units.values() for n in q if n.startswith("M_")})
     out = defaultdict(lambda: defaultdict(list))
     for u, q in units.items():
+        if "Q" not in q and "P2" in q:
+            q["Q"] = q["P2"]  # X12: the other-seed query is the spread reference
         if not {"P", "Q"} <= q.keys():
             continue
         P, Q = q["P"], q["Q"]
@@ -66,6 +68,8 @@ def main(sweep: Path) -> None:
                 o["follow_seed"].append(proj(q["swapQ"], P, Q))
             if "noise" in q:
                 o["noise_shift"].append(float(np.linalg.norm(q["noise"] - P)) / spread)
+            for name in sorted(k for k in q if k.startswith("pr")):  # X12 prompt variants
+                o[f"shift_{name}"].append(float(np.linalg.norm(q[name] - P)) / spread)
             for m in mods:
                 if f"M_{m}" not in q:
                     continue

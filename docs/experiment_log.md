@@ -162,6 +162,14 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
 - 16 prompts × 3 scenes × 8 layouts × 2 seeds = 768 episodes at strength 5; strength transfer:
   6 prompts at 1 and 7 (+ none at 5) on layouts 1-4, seed 0 = 156. Activations every 3rd chunk.
 
+### X12: does language matter at all? (2026-12-24) — queued (job 4848782, ~1 GPU-h)
+- Open loop at the X6 states, 4 seeds: base prompt vs empty prompt, a counterfactual task ("pick
+  up the bowl/mug/bin"), an unrelated command ("wave at the camera") and the neutral "{base} now".
+  Shift of the action chunk in seed-spread units, by phase (scripts/analyze_swap.py).
+- **Why:** sets the scale for every modifier effect. If even the empty prompt barely moves the
+  actions before contact, small modifier effects there say nothing about modifiers specifically.
+- **Expectation (CAG, ReSteer):** small shifts in approach (vision dominates), larger after grasp.
+
 ### X18: imagined-future donor swap (2026-12-24) — queued (job 4848330, ~2 GPU-h)
 - **Questions:** H9 (do actions follow a swapped-in imagined video; by phase) and H13 (does a
   modifier's effect travel through the video). Open loop at the X6 states, 4 seeds, 48 units.
@@ -410,9 +418,8 @@ Updated 2026-12-24. Details in `docs/plan_e5_e6.md`; literature ideas ranked bel
    pose + placement approach), X9r strengths, RoboLab preview.
 2. **Free, on existing data (CPU):** S0 block map with 3-PC separability (added; WA-LQR's
    steerability predictor); X20 CMI by phase from the X6 screen arrays; StressDream typicality tests
-   (isotropy, spectral whiteness) on E6's recovered noise.
-3. **Cheap GPU, next:** X12 empty / counterfactual prompt (how much language matters at all; open
-   loop at the X6 states, ~2 GPU-h). RoboLab spike: 2-3 episodes on each of 8 ported tasks
+   (isotropy, spectral flatness; added to analyze_inversion.py) on E6's recovered noise.
+3. **Cheap GPU, next:** X12 (queued). RoboLab spike: 2-3 episodes on each of 8 ported tasks
    (~5 GPU-h) to check DreamZero is competent there.
 4. **After S0 / X9r:** X13 activation addition at the blocks S0 picks (open loop first, closed loop
    only for directions that move actions) — the central write test with X18.

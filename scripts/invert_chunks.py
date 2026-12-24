@@ -28,6 +28,11 @@ mode = "swap" runs X18 (imagined-future donor swap) instead, at strength 5, per 
     swapM_m    base prompt, seed A, video replaced by M_m's         -> is the video enough to carry m?
     clampP_m   prompt with m, seed A, video replaced by P's (E3)    -> does m act without its video?
 Analysed by scripts/analyze_swap.py.
+
+mode = "prompts" runs X12 (does language matter at all? CAG-style), at strength 5:
+  P, P2      base prompt, two seeds (seed spread)
+  pr{i}      prompts[i] with seed A; "" = empty prompt, {source}/{target} filled per scene,
+             {base} = the base instruction. Analysed by scripts/analyze_swap.py (prompt shifts).
 """
 
 from __future__ import annotations
@@ -61,6 +66,7 @@ class InvertSpec:
     kind: str = "invert"
     mode: str = "invert"  # "invert" (E6 + B1) or "swap" (X18)
     swap_modifiers: list[str] = field(default_factory=lambda: ["lift_high", "place_left"])
+    prompts: list[str] = field(default_factory=list)  # mode "prompts"
     description: str = ""
 
     @classmethod
@@ -81,6 +87,9 @@ class Config:
 def plan(spec: InvertSpec) -> list[tuple[str, float, dict, str]]:
     """(name, strength, control extras, seed variant) in execution order (stores precede injects).
     Extras may carry "modifier" (prompt edit) and clamp settings ("clamp", "clamp_tag")."""
+    if spec.mode == "prompts":
+        return [("P", 5.0, {}, "base"), ("P2", 5.0, {}, "other")] + \
+            [(f"pr{i}", 5.0, {"prompt": t}, "base") for i, t in enumerate(spec.prompts)]
     if spec.mode == "swap":
         qs = [("P", 5.0, {"clamp": "record", "clamp_tag": "P"}, "base"),
               ("Q", 5.0, {"clamp": "record", "clamp_tag": "Q"}, "other"),
@@ -149,8 +158,11 @@ def main(cfg: Config) -> None:
                 for k in ("store", "inject", "clamp_tag"):
                     if k in extra:
                         ctl[k] = tag(extra[k])
-                ctl |= {k: v for k, v in extra.items() if k not in ("store", "inject", "clamp_tag", "modifier")}
-                prompt = compose_instruction(SCENES[scene].instruction, extra.get("modifier"))
+                ctl |= {k: v for k, v in extra.items() if k not in ("store", "inject", "clamp_tag", "modifier", "prompt")}
+                sp_ = SCENES[scene]
+                prompt = (extra["prompt"].format(base=sp_.instruction, source=sp_.source,
+                                                 target=sp_.instruction.rstrip(".").rsplit(" ", 1)[-1])
+                          if "prompt" in extra else compose_instruction(sp_.instruction, extra.get("modifier")))
                 tq = time.perf_counter()
                 r = client.infer({**obs, "prompt": prompt,
                                   "session_id": f"{spec.name}/{key}", "dz_control": ctl})

@@ -22,6 +22,20 @@ def rms(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.sqrt(((a[:, :7] - b[:, :7]) ** 2).mean()))
 
 
+def typicality(z: np.ndarray) -> tuple[float, float]:
+    """(isotropy, spectral flatness) of a video noise tensor (B, C, F, H, W), after StressDream.
+    Isotropy: min/max per-channel variance (1 = every channel equally spread, as for N(0, I)).
+    Spectral flatness: geometric/arithmetic mean of the 2-D power spectrum over H, W, averaged over
+    channels and frames (white noise ~0.56 for a periodogram; structure lowers it)."""
+    z = np.asarray(z, np.float64).reshape(-1, *np.asarray(z).shape[-3:])  # (B*C, F, H, W)
+    var = z.reshape(z.shape[0], -1).var(1)
+    iso = float(var.min() / var.max()) if var.max() > 0 else float("nan")
+    ps = np.abs(np.fft.fft2(z - z.mean(axis=(-2, -1), keepdims=True))) ** 2
+    ps = ps.reshape(-1, ps.shape[-2] * ps.shape[-1])[:, 1:] + 1e-12  # drop DC
+    flat = float(np.mean(np.exp(np.log(ps).mean(1)) / ps.mean(1)))
+    return iso, flat
+
+
 def cos(a: np.ndarray, b: np.ndarray) -> float:
     a, b = a.ravel(), b.ravel()
     return float(a @ b / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-12))
@@ -79,6 +93,14 @@ def main(sweep_dir: tyro.conf.Positional[Path]) -> None:
                         stats[(w, f"{label}{n}_noise_cos_{stream}")].append(cos(eh, e))
                         stats[(w, f"{label}{n}_noise_norm_ratio_{stream}")].append(
                             float(np.linalg.norm(eh) / np.sqrt(eh.size)))
+                        if stream == "video":  # StressDream typicality: does it still look like noise?
+                            iso, flat = typicality(eh)
+                            stats[(w, f"{label}{n}_noise_isotropy_video")].append(iso)
+                            stats[(w, f"{label}{n}_noise_spectral_flatness_video")].append(flat)
+                            if label == "euler" and n == steps[0]:  # reference: the true noise
+                                iso0, flat0 = typicality(e)
+                                stats[(w, "true_noise_isotropy_video")].append(iso0)
+                                stats[(w, "true_noise_spectral_flatness_video")].append(flat0)
                 rr, re_ = (rec(g("R")) if g("R") else {}), (rec(g("E")) if g("E") else {})
                 rp2 = rec(q[f"{w}/P2"])
                 if "final_video" in rr and "final_video" in re_ and "final_video" in rP and "final_video" in rp2:
