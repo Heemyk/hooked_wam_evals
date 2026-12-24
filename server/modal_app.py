@@ -116,19 +116,32 @@ SERVE_MEMORY_GIB = 192
 @app.function(volumes={CKPT: vol}, gpu=f"{SERVE_GPU}:{SERVE_NPROC}", cpu=8, memory=SERVE_MEMORY_GIB * 1024,
               timeout=3 * 60 * 60)
 def serve(dit_cache: bool = True):
-    """Instrumented server behind a raw TCP tunnel; exits after IDLE_LIMIT_S without queries."""
+    """Instrumented server (frozen config) behind a raw TCP tunnel; exits after IDLE_LIMIT_S idle."""
+    _serve(SERVE_NPROC, dit_cache, IDLE_LIMIT_S)
+
+
+# Budget option: 1x H100 runs both CFG passes on one GPU, ~2x slower per query (~3.4 s) but about
+# half the hourly price and a shorter boot (one rank to load). Its startup check gave the same
+# hash as 2-rank serving (2026-12-22), but that's one synthetic query: verify more before mixing
+# its activations with frozen-config data. Fine for behaviour runs. Shorter idle limit.
+@app.function(volumes={CKPT: vol}, gpu=SERVE_GPU, cpu=8, memory=176 * 1024, timeout=60 * 60)
+def serve_1gpu(dit_cache: bool = True):
+    _serve(1, dit_cache, 5 * 60)
+
+
+def _serve(nproc: int, dit_cache: bool, idle_limit_s: int) -> None:
     import glob
     import threading
     import time
 
     stop = threading.Event()
     threading.Thread(target=_gpu_monitor, args=(stop,), daemon=True).start()
-    cmd = ["python", "-m", "torch.distributed.run", "--standalone", f"--nproc_per_node={SERVE_NPROC}",
-           "/root/dreamzero_instrumented.py", "--model-path", MODEL_DIR, "--port", "8000",
+    cmd = ["python", "-m", "torch.distributed.run", "--standalone", f"--nproc_per_node={nproc}",
+           "/root/dreamzero_instrumented.py", "--model-path", MODEL_DIR, "--port", "8000", "--host", "0.0.0.0",
            "--log-root", f"{CKPT}/dz_logs"]
     if not dit_cache:
         cmd.append("--no-enable-dit-cache")
-    gpus = ",".join(str(i) for i in range(SERVE_NPROC))
+    gpus = ",".join(str(i) for i in range(nproc))
     proc = subprocess.Popen(cmd, env={**os.environ, "CUDA_VISIBLE_DEVICES": gpus})
     with modal.forward(8000, unencrypted=True) as tunnel:
         host, port = tunnel.tcp_socket
@@ -143,7 +156,7 @@ def serve(dit_cache: bool = True):
             if time.time() - last_commit > 300:
                 vol.commit()
                 last_commit = time.time()
-            if time.time() - last > IDLE_LIMIT_S:
+            if time.time() - last > idle_limit_s:
                 print("IDLE LIMIT reached, shutting down", flush=True)
                 proc.terminate()
                 break

@@ -30,7 +30,8 @@ CUDA_VISIBLE_DEVICES=0 python -m torch.distributed.run --standalone --nproc_per_
   --model-path ./checkpoints/DreamZero-DROID --log-root /data/dz_logs --self-test
 python -c "import numpy as np,glob; f=np.load(sorted(glob.glob('/data/dz_logs/selftest-0/*.npz'))[0]); print({k:f[k].shape for k in f})"
 
-# 2) serve (bind is 0.0.0.0 with no auth: reach it over an SSH tunnel, never an open port)
+# 2) serve (binds 127.0.0.1 by default, no auth: reach it over an SSH tunnel, never an open port;
+#    --host 0.0.0.0 only behind a tunnel, as modal_app.py does)
 CUDA_VISIBLE_DEVICES=0 python -m torch.distributed.run --standalone --nproc_per_node=1 \
   /path/to/sim-evals/server/dreamzero_instrumented.py \
   --model-path ./checkpoints/DreamZero-DROID --port 8000 --log-root /data/dz_logs
@@ -109,6 +110,26 @@ Cost ~$10/h (GPUs + 192 GiB memory), so ~$0.60 per episode.
 
 Loading: the two ranks load one after another (~137 GiB peak host RAM each), so the container
 needs 192 GiB, not ~280.
+
+## Per-query research controls (`dz_control`, 2026-12-22)
+
+Clients may add a `dz_control` dict to any request. A field that is left out keeps upstream behaviour.
+The fields travel to every rank as `ChunkControl`.
+
+| Field | Effect |
+|---|---|
+| `video_seed`, `action_seed` | Noise seeds for this chunk (default: upstream's 1140). |
+| `cfg_scale` | Guidance strength on the video, including 1 on 2 GPUs. Both passes still run, so the negative action prediction is always logged. |
+| `clamp: record\|replay\|noise`, `clamp_tag` | `record` stores this query's noisy video latents for each denoising step. `replay` feeds the latents stored under the same tag instead, so only the action stream responds to the new inputs (E2/E3). `noise` (no tag) stores the first denoising pass's video input and timestep and feeds them at every later pass, so the video never denoises (the X18 noise control). |
+| `snapshot`, `restore` (tags) | Save the session state after this query, or continue from a saved one under a new session id (branching conditions from one history). Used by the closed-loop clamp arm (X4c checked it). At most 3 snapshots are kept, in host RAM. A restored state continues only under the prompt it was built with: upstream drops the history when the prompt changes, and the reply then says `debug.history_reset: true`. E4 can't follow a restore. |
+| `mod_w`, `mod_prompt`, `mod_target: video\|both` | E4: a third pass on `mod_prompt` (the instruction with the modifier) adds w·(v_{l+mod} − v_l) to the guided video velocity; `both` also adds it to the action velocity. Must be on from a session's first chunk. |
+| `sampler: production\|euler\|euler_inverse`, `n_steps` | E6: Euler on the same sigma schedule with the model run at every step (`n_steps`, default 16), or Euler from the final latents back to noise. |
+| `store`, `inject` (tags) | E6: keep this query's final latents under a tag, or start from the latents stored under one instead of noise. |
+
+Each record adds `cfg_scale`, `clamp_mode`, `clamp_misses`, `history_reset`, `mod_w`, `mod_actions`, `sampler`, `n_steps`, and `action_pred_cond` / `action_pred_neg`: the action velocity from each pass, per DiT step, with shape (steps, 24, 32). Only the first 8 of the 32 action dims are used. `action_pred_cond` is the velocity before E4, so under `mod_target = "both"` it is not the one executed. E4 queries also store `action_pred_mod` and `e4_mod_text_ratio` = |v_{l+mod} − v_l| / |v_l − v_neg| per step; the push applied relative to the guidance term is (w/s) times that, reported as `debug.e4_push_ratio`. E6 queries store `final_video` (1, 16, 2, 44, 80) and `final_action`.
+`debug.action_cond_neg_gap` summarises the gap between the two velocities.
+
+Budget option: `modal run --detach server/modal_app.py::serve_1gpu` uses 1× H100. It runs about 3.3 s per query, costs about half as much per hour, and shuts down after 5 min idle. Its startup check matched the 2-GPU hash.
 
 ## Closed loop verified (2026-12-15)
 
