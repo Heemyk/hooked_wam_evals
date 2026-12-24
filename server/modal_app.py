@@ -137,7 +137,7 @@ def _serve(nproc: int, dit_cache: bool, idle_limit_s: int) -> None:
     stop = threading.Event()
     threading.Thread(target=_gpu_monitor, args=(stop,), daemon=True).start()
     cmd = ["python", "-m", "torch.distributed.run", "--standalone", f"--nproc_per_node={nproc}",
-           "/root/dreamzero_instrumented.py", "--model-path", MODEL_DIR, "--port", "8000",
+           "/root/dreamzero_instrumented.py", "--model-path", MODEL_DIR, "--port", "8000", "--host", "0.0.0.0",
            "--log-root", f"{CKPT}/dz_logs"]
     if not dit_cache:
         cmd.append("--no-enable-dit-cache")

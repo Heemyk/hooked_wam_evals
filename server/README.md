@@ -30,7 +30,8 @@ CUDA_VISIBLE_DEVICES=0 python -m torch.distributed.run --standalone --nproc_per_
   --model-path ./checkpoints/DreamZero-DROID --log-root /data/dz_logs --self-test
 python -c "import numpy as np,glob; f=np.load(sorted(glob.glob('/data/dz_logs/selftest-0/*.npz'))[0]); print({k:f[k].shape for k in f})"
 
-# 2) serve (bind is 0.0.0.0 with no auth: reach it over an SSH tunnel, never an open port)
+# 2) serve (binds 127.0.0.1 by default, no auth: reach it over an SSH tunnel, never an open port;
+#    --host 0.0.0.0 only behind a tunnel, as modal_app.py does)
 CUDA_VISIBLE_DEVICES=0 python -m torch.distributed.run --standalone --nproc_per_node=1 \
   /path/to/sim-evals/server/dreamzero_instrumented.py \
   --model-path ./checkpoints/DreamZero-DROID --port 8000 --log-root /data/dz_logs
