@@ -19,7 +19,8 @@ from pathlib import Path
 NO_MODIFIER = "none"
 # Shown in summaries, in this order. Each modifier's own metric is tasks.MODIFIERS[m].metric.
 METRICS = ("time_to_success_s", "grasp_attempts", "lift_peak_obj_dz", "approach_lateral_dev_m", "approach_side_m",
-           "cmd_joint_step_mean", "ee_speed_mean", "jerk_sq_integral", "final_depth_m", "grasp_tilt_deg",
+           "cmd_joint_step_mean", "ee_speed_mean", "ee_speed_active_mean", "cmd_joint_step_active_mean",
+           "jerk_sq_integral", "final_depth_m", "grasp_tilt_deg",
            "grasp_from_left", "grasp_fingers_along_x", "place_approach_from_left",
            "place_offset_y_m")
 
