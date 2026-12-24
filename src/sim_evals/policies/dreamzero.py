@@ -178,18 +178,24 @@ class DreamZeroClient(ChunkedPolicy):
         prompt = instruction
         ref_debug = None
         if s.clamp:
-            # Both queries start from the session state saved after the previous executed query
-            # (the first chunk starts fresh), so the reference doesn't advance the episode history.
-            snap = f"{self.session_id}-snap"
-            restore = {"restore": snap} if chunk_index > 0 else {}
+            # Two history chains over the same observed frames: the reference continues its own
+            # base-prompt history (ref-snap), the executed query its own (snap). One shared snapshot
+            # would not work: upstream drops the history when the prompt differs from the one the
+            # restored state was built with, so the reference would plan as if at a first chunk.
+            snap, ref_snap = f"{self.session_id}-snap", f"{self.session_id}-ref-snap"
+            first = chunk_index == 0
             tag = f"{self.session_id}-c{chunk_index}"
             _, ref_debug = self._request(imgs, o, self._base_instruction, f"{self.session_id}-ref",
-                                         {**control, **restore, "clamp": "record", "clamp_tag": tag})
-            control.update(restore, clamp="replay", clamp_tag=tag, snapshot=snap)
+                                         {**control, **({} if first else {"restore": ref_snap}),
+                                          "snapshot": ref_snap, "clamp": "record", "clamp_tag": tag})
+            control.update({} if first else {"restore": snap}, clamp="replay", clamp_tag=tag, snapshot=snap)
         elif s.mod_w is not None:
             prompt = self._base_instruction
             control.update(mod_w=s.mod_w, mod_prompt=instruction, mod_target=s.mod_target)
         actions, debug = self._request(imgs, o, prompt, self.session_id, control)
+        for d in (debug, ref_debug):
+            if d is not None and d.get("history_reset"):
+                raise RuntimeError("server dropped a restored session's history (prompt changed): clamp chains are wrong")
         if ref_debug is not None:
             debug = {**debug, "clamp_reference": ref_debug}
         t2 = time.perf_counter()
