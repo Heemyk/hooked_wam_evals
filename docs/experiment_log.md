@@ -416,8 +416,9 @@ Updated 2026-12-24. Details in `docs/plan_e5_e6.md`; literature ideas ranked bel
 
 1. **Running / queued:** E6 (open loop), X18 (open loop), S0 (CPU), X9r (E5 dataset), X10 (grasp
    pose + placement approach), X9r strengths, RoboLab preview.
-2. **Free, on existing data (CPU):** S0 block map with 3-PC separability (added; WA-LQR's
-   steerability predictor); X20 CMI by phase from the X6 screen arrays; StressDream typicality tests
+2. **Free, on existing data (CPU):** S0 block map with 3-PC separability (added; after Hong et al., "Steering robustness into world
+   action models via mechanistic interpretability and optimal control", arXiv 2607.14943, who find
+   separability predicts steerability; our variant uses a logistic classifier and balanced accuracy); X20 CMI by phase from the X6 screen arrays; StressDream (Seo et al., CoRL 2026; arXiv 2606.00267) typicality tests
    (isotropy, spectral flatness; added to analyze_inversion.py) on E6's recovered noise.
 3. **Cheap GPU, next:** X12 (queued). RoboLab spike: 2-3 episodes on each of 8 ported tasks
    (~5 GPU-h) to check DreamZero is competent there.

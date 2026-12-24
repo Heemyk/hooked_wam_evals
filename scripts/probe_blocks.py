@@ -172,8 +172,11 @@ def ridge_cv(X: np.ndarray, y: np.ndarray, groups: np.ndarray, alphas: list[floa
 
 
 def sep3_cv(X: np.ndarray, yb: np.ndarray, groups: np.ndarray, folds: int) -> float:
-    """Linear separability in the top-3 principal components (WA-LQR's steerability predictor):
-    PCA and a logistic classifier fit on the training folds, balanced accuracy on held-out groups."""
+    """Linear separability in the top-3 principal components, after
+    "Steering robustness into world action models via mechanistic interpretability and optimal control" (Hong et al., Georgia Tech, arXiv 2607.14943), who find it predicts steerability. Their version: PCA on per-pair contrastive
+    differences, linear SVM, hinge loss. Ours (a variant, not a replication): PCA on the
+    activations and a logistic classifier, both fit on the training folds, balanced accuracy on
+    held-out (scene, seed) groups (0.5 = chance, 1 = separable)."""
     ug = np.unique(groups)
     fold_of = {g: i % folds for i, g in enumerate(np.random.default_rng(0).permutation(ug))}
     f = np.array([fold_of[g] for g in groups])
@@ -280,7 +283,7 @@ def write_summary(out: Path, res: dict, sites: list[tuple]) -> None:
         if t in res.get("sep3", {}):
             sp = res["sep3"][t]
             top = np.argsort(np.nan_to_num(sp, nan=-1))[::-1][:5]
-            lines += ["3-PC linear separability (balanced accuracy, WA-LQR's steerability predictor), top sites: "
+            lines += ["3-PC linear separability (balanced accuracy; after Hong et al., arXiv 2607.14943), top sites: "
                       + ", ".join(f"{sites[j]} {sp[j]:.2f}" for j in top), ""]
     (out / "summary.md").write_text("\n".join(lines))
     print("\n".join(lines[:4]))
