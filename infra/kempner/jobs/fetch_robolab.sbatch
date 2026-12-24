@@ -38,6 +38,10 @@ for round in 1 2 3 4 5 6 7 8; do
   [ -z "$NEED" ] && break
   echo "round $round: $(echo "$NEED" | tr ',' '\n' | wc -l) files"
   git lfs pull --include="$NEED"
+  NEED=""
 done
+# usd_deps.py can't read compressed path tables in binary .usd files, so an empty NEED doesn't prove
+# every reference resolves; a non-empty one after 8 rounds proves something is still missing.
+[ -z "$NEED" ] || { echo "FETCH INCOMPLETE: still missing after 8 rounds: $NEED"; exit 1; }
 du -sh assets
 echo FETCH OK
