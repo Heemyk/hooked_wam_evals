@@ -57,6 +57,9 @@ class Extract:
 @dataclass
 class Fit:
     out: Path
+    # If set, re-read each cell's 'placed' label from <relabel_runs>/<sweep>/cells/<cell>/features.json
+    # (the current success definition) instead of the label frozen into dataset.npz at extraction.
+    relabel_runs: Path | None = None
     alphas: list[float] = field(default_factory=lambda: [1.0, 10.0, 100.0, 1000.0])
     folds: int = 5
 
@@ -326,6 +329,27 @@ def within_auc(s: np.ndarray, y: np.ndarray, cond: np.ndarray) -> tuple[float, i
     return (float(np.mean(a)) if a else float("nan")), len(a)
 
 
+def relabel_placed(runs: Path, sweep: np.ndarray, cell: np.ndarray, old: np.ndarray) -> np.ndarray:
+    """'placed' per row from the cells' current features.json ('success'); NaN where unreadable.
+    Prints how many rows and cells changed label."""
+    new, cache, flips = np.full(len(old), np.nan, np.float32), {}, Counter()
+    for i, (s, c) in enumerate(zip(sweep, cell)):
+        key = (str(s), str(c))
+        if key not in cache:
+            try:
+                f = json.loads((runs / key[0] / "cells" / key[1] / "features.json").read_text())
+                cache[key] = float(bool(f["success"])) if "success" in f else float("nan")
+            except (OSError, ValueError):
+                cache[key] = float("nan")
+            if not (np.isnan(cache[key]) and np.isnan(old[i])) and cache[key] != old[i]:
+                flips[f"{old[i]:.0f}->{cache[key]:.0f}"] += 1
+        new[i] = cache[key]
+    changed = int(np.sum(~((new == old) | (np.isnan(new) & np.isnan(old)))))
+    print(f"placed relabelled from {runs}: {changed}/{len(old)} rows changed; cells by change "
+          f"{dict(flips)}; positives {np.nanmean(old):.3f} -> {np.nanmean(new):.3f}", flush=True)
+    return new
+
+
 def fit(cfg: Fit) -> None:
     d = np.load(cfg.out / "dataset.npz", allow_pickle=True)
     X, sites = d["X"], [(str(a), int(b), int(c)) for a, b, c in d["sites"]]  # fp16; cast per site
@@ -337,6 +361,8 @@ def fit(cfg: Fit) -> None:
     else:
         print("strength: no E1 rows (sweep name containing 'e1') with more than one strength, skipped", flush=True)
     ys = {t: (d["cfg_scale"] if t == "strength" else d[t]).astype(np.float32) for t in targets}
+    if cfg.relabel_runs is not None:
+        ys["placed"] = relabel_placed(cfg.relabel_runs, d["sweep"], d["cell"], ys["placed"])
     res = {"n": int(len(X)), "sites": [list(map(str, s)) for s in sites], "scores": {}, "chance": {},
            "n_rows": {}, "rows": {}, "alphas": {}}
     for t, cls in targets.items():
