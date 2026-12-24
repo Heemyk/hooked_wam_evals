@@ -53,7 +53,8 @@ class Config:
     modifier_template: str = "{base} {modifier}"
     episodes: int = 10  # seeds; each seed runs once per entry of cfg_scales
     base_seed: int = 0  # seeds are base_seed, base_seed + 1, ... (sim noise + policy noise)
-    stop_after_success_steps: int = 30  # 2 s; negative = always run to max_steps
+    stop_after_success_steps: int = -1  # negative = always run to max_steps (as sweeps do: features
+    # averaged over an episode would otherwise depend on success)
     max_steps: int = 30 * STEPS_PER_SECOND  # = the env's 30 s time limit
     # policy
     policy: PolicyKind = PolicyKind.dreamzero

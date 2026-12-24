@@ -36,7 +36,7 @@ torch = [
   { index = "pytorch-cu128", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
 ]
 torchvision = {index = "pytorch-cu128", marker = "sys_platform == 'linux' or sys_platform == 'win32'"}
-isaacsim = { index = "isaac" }
+isaacsim = { index = "isaac" }  # no effect: isaacsim is transitive (via isaaclab), so uv.lock takes it from pypi.org
 opencv-python-headless-noffmpeg = { index = "isaac" }
 openpi-client = { git = "https://github.com/Physical-Intelligence/openpi.git", subdirectory = "packages/openpi-client" }
 
