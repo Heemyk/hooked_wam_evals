@@ -97,6 +97,7 @@ use `%4` etc. to leave headroom). Rerunning the same array resumes.
 - Sweeps: submit the full array first (`--array=0-(N-1)`); it fixes the shard count in
   `<sweep>/n_tasks`. Subset reruns (`--array=3`) then shard identically.
 - `BAD GPU on <node>` (exit 75) means uncorrectable ECC on that node: resubmit the task with
-  `--exclude=<node>`. Known bad: holygpu7c2313 (2026-12-23).
-- RTX serving reference hash is `6792cf052dff` (STARTUP CHECK MATCH expected); a MISMATCH means
+  `--exclude=<node>`. Known bad: holygpu7c2313 (2026-12-23); every RTX job already excludes it.
+- RTX serving reference hash is `6792cf052dff` (STARTUP CHECK MATCH expected; sweep.sbatch writes the
+  verdict to `<sweep>/workers/startup-task*.txt` and stops the task on a MISMATCH); a MISMATCH means
   don't pool that task's data.
