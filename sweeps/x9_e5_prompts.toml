@@ -1,0 +1,74 @@
+# X9 / E5a stage 1 (docs/plan_e5_e6.md): prompt-contrast closed loop for probes. The modifier
+# is written into the prompt from step 0 (history-consistent activations + realised behaviour).
+# Activations recorded on every 3rd chunk (~11 MB each). Run with --array=0-7.
+name = "x9-e5-prompts"
+description = "E5 prompt contrast at strength 5: 16 prompts (nulls, manner, paraphrases, where-edits)"
+scenes = [1, 2, 3]
+seeds = 10
+max_steps = 450
+record_every = 3
+
+[[conditions]]
+modifier = "none"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "neutral"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "neutral2"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "lift_high"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "lift_high_alt"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "keep_low"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "keep_low_alt"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "from_left"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "from_left_alt"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "from_right"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "from_right_alt"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "slower"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "faster"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "gently"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "place_left"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "place_right"
+cfg_scale = 5.0
+

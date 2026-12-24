@@ -55,6 +55,9 @@ class Modifier:
     text: str
     opposite: str | None
     metric: str
+    # Where-edits rewrite the instruction instead of appending: replace the last occurrence of
+    # replace[0] with replace[1] (e.g. " in the " -> " to the left of the "). text is then unused.
+    replace: tuple[str, str] | None = None
 
 
 # Keys are what sweeps name. Pairs are each other's opposite; `_alt` keys are second phrasings
@@ -72,6 +75,13 @@ MODIFIERS: dict[str, Modifier] = {
     "slower": Modifier("slowly", "faster", "cmd_joint_step_mean"),
     "faster": Modifier("quickly", "slower", "cmd_joint_step_mean"),
     "neutral": Modifier("now", None, ""),
+    "neutral2": Modifier("please", None, ""),
+    "gently": Modifier("gently", None, "ee_speed_mean"),
+    # Where-edits (E5): change the goal location, so realised behaviour should change a lot.
+    # "left" is the robot's left (+y in the robot base frame); metric: final object offset from the
+    # target centre along +y.
+    "place_left": Modifier("", "place_right", "place_offset_y_m", (" in the ", " to the left of the ")),
+    "place_right": Modifier("", "place_left", "place_offset_y_m", (" in the ", " to the right of the ")),
 }
 
 
@@ -83,6 +93,13 @@ def modifier_text(modifier: str) -> str:
 def compose_instruction(base: str, modifier: str | None, template: str = "{base} {modifier}") -> str:
     if not modifier:
         return base
+    m = MODIFIERS.get(modifier)
+    if m is not None and m.replace is not None:
+        old, new = m.replace
+        if old not in base:
+            raise ValueError(f"where-edit {modifier!r} needs {old!r} in the instruction {base!r}")
+        head, tail = base.rsplit(old, 1)
+        return head + new + tail
     return template.format(base=base, modifier=modifier_text(modifier))
 
 

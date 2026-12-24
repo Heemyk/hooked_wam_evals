@@ -1,0 +1,14 @@
+# E6 (flow reversal) + B1 (video vs action noise), open loop at the X6 states.
+# See docs/plan_e5_e6.md. Run with --array=0-3.
+name = "e6-inversion"
+kind = "invert"
+description = "E6 round trips (Euler 16/32 steps, production regenerate) at strengths 5 and 1; B1 noise split"
+episodes = [
+  "validate/cells/s1-none-w5-seed000",
+  "validate/cells/s2-none-w5-seed000",
+  "validate/cells/s3-none-w5-seed000",
+]
+seeds = 4
+strengths = [5.0, 1.0]
+steps = [16, 32]
+b1_draws = 3

@@ -51,6 +51,9 @@ def spec_total(sp: dict) -> int:
     ~4 states per episode) from a sweep.json / screen_spec.json."""
     if sp.get("kind") == "check":
         return 1
+    if sp.get("kind") == "invert":  # queries
+        per = len(sp["strengths"]) * (2 + 5 * len(sp["steps"])) + 2 * sp["b1_draws"]
+        return per * len(sp["episodes"]) * 4 * sp["seeds"]
     if sp.get("kind") == "screen":
         per_mod = len(sp["strengths"]) + len(sp["e4_w"]) + len(sp["e4_both_w"]) + 1
         per_alt = len(sp["alt_strengths"]) + len(sp["alt_e4_w"])

@@ -1,0 +1,62 @@
+# X9 / E5a stage 1 (docs/plan_e5_e6.md): prompt-contrast closed loop for probes. The modifier
+# is written into the prompt from step 0 (history-consistent activations + realised behaviour).
+# Activations recorded on every 3rd chunk (~11 MB each). Strength-transfer part (train at 5, test at 1 and 7). Run with --array=0-7.
+name = "x9-e5-strengths"
+description = "E5 strength transfer: 6 prompts at strengths 1 and 7 (+ none at 5 as baseline), 5 seeds"
+scenes = [1, 2, 3]
+seeds = 5
+max_steps = 450
+record_every = 3
+
+[[conditions]]
+modifier = "none"
+cfg_scale = 1.0
+
+[[conditions]]
+modifier = "neutral"
+cfg_scale = 1.0
+
+[[conditions]]
+modifier = "lift_high"
+cfg_scale = 1.0
+
+[[conditions]]
+modifier = "keep_low"
+cfg_scale = 1.0
+
+[[conditions]]
+modifier = "place_left"
+cfg_scale = 1.0
+
+[[conditions]]
+modifier = "place_right"
+cfg_scale = 1.0
+
+[[conditions]]
+modifier = "none"
+cfg_scale = 7.0
+
+[[conditions]]
+modifier = "neutral"
+cfg_scale = 7.0
+
+[[conditions]]
+modifier = "lift_high"
+cfg_scale = 7.0
+
+[[conditions]]
+modifier = "keep_low"
+cfg_scale = 7.0
+
+[[conditions]]
+modifier = "place_left"
+cfg_scale = 7.0
+
+[[conditions]]
+modifier = "place_right"
+cfg_scale = 7.0
+
+[[conditions]]
+modifier = "none"
+cfg_scale = 5.0
+

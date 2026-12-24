@@ -51,6 +51,26 @@ slowly/quickly) move their metric in opposite directions from the unmodified bas
 *Evidence (X6):* fails for speed (both raise joint steps); fails for every pair just before release;
 partly holds for lift (high raises carry height, low does nothing) and side (right goes right in carry).
 
+**H6 (E5: modifiers are linearly readable, semantically, and not only at one strength).** A linear
+probe on pooled activations tells a modifier prompt from the base prompt better than it tells the
+neutral word "now" from the base prompt; it transfers across paraphrases and puts opposites on
+opposite sides; trained at strength 5, it still works at 1 and 7.
+*Wrong if:* modifier decodability is no better than the neutral floor at every block (only "the
+text changed" is encoded), or paraphrase transfer is at chance, or accuracy collapses at strengths
+1 and 7 (guidance-dependent). *Note:* "above chance" alone proves nothing; every block reads the text.
+
+**H7 (E6: DreamZero's sampler is invertible enough for flow reversal).** Inverting a chunk with
+the guided velocity and regenerating reproduces its actions within the seed-to-seed spread, at
+strengths 5 and 1.
+*Wrong if:* the round-trip action error exceeds the seed-to-seed distance. Tested both with a
+clean full-step Euler sampler (best case) and with the production sampler (UniPC + step mask).
+
+**H8 (B1: behavioural variance comes mostly through the video noise).** At a fixed state, changing
+only the video noise moves the actions about as much as changing both; changing only the action
+noise moves them much less.
+*Wrong if:* action-noise-only changes are comparable to video-noise-only changes. *Why it
+matters:* DSRL- and FRS-style steering of the action noise alone would then be weak for DreamZero.
+
 ## Metrics (as of 2026-12-23)
 
 Defined in `src/sim_evals/features.py`, validated against videos of the three validation episodes.
@@ -65,6 +85,33 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
   so the model can only change speed by spacing its waypoints differently; this measures exactly that.
 
 ## Runs
+
+### X11: E6 flow reversal + B1 noise split (2026-12-24) — queued
+- **Questions:** H7 and H8. What runs: `sweeps/e6_inversion.toml` (`scripts/invert_chunks.py`),
+  job 4838710 (4 tasks), only after the control regression check 4838704 passes. 48 (state, seed)
+  units at the X6 states; strengths 5 and 1; Euler with 16 and 32 steps; production regenerate;
+  B1 with 3 video-only and 3 action-only noise draws. Analysis: `scripts/analyze_inversion.py`.
+- **Method notes (from FRS and DSRL):** FRS uses plain Euler reversal (10 steps on pi0.5) and
+  finds in-distribution actions map to smaller-norm noise; we log the recovered noise's norm and
+  its cosine to the true noise. DSRL warns a concentrated action distribution limits noise
+  steering; B1 measures how much the action noise matters at all.
+- **New server controls** (sampler, n_steps, store/inject latents): written 2026-12-24, untested
+  on GPU until this run. The regression check covers the old controls.
+
+### X10: E5a stage 0, block map from existing records (2026-12-24) — running
+- **Question:** which blocks, denoising steps and token types carry upcoming behaviour (planned
+  height change, travel, joint step, gripper, episode outcome) and guidance strength?
+- **What runs:** `scripts/probe_blocks.py` on E1 + X8 records (every 3rd chunk, ~9,000 chunks,
+  random projection 5120 → 256), job 4838721 (CPU). Ridge probes, grouped CV by (scene, seed),
+  leave-one-scene-out at the best site. Tested on synthetic data with a planted signal (found).
+
+### X9: E5a stage 1, prompt contrast closed loop (2026-12-24) — queued
+- **Question:** H6. What runs: `sweeps/x9_e5_prompts.toml` (16 prompts at strength 5 × 3 scenes × 10
+  seeds = 480 episodes; job 4838839) and `sweeps/x9_e5_strengths.toml` (6 prompts at strengths 1 and
+  7, plus none at 5, × 5 seeds = 195; job 4838844). Activations on every 3rd chunk. ~85 GPU-h.
+- **Prompt set:** two nulls ("now", "please"); lift high/keep low and left/right each with a
+  paraphrase; slowly/quickly; gently; and two where-edits that rewrite the goal ("put the cube to
+  the left/right of the bowl"), metric `place_offset_y_m` (final object offset, + = robot's left).
 
 ### X8: E4 closed loop (2026-12-23) — done (stage 1: seeds 0–4); stage 2 not worth running as is
 - **Question (H4, H5):** in closed loop, does modifier-only guidance on the imagined video move
@@ -262,6 +309,9 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
   → **Rerun systematically with every modifier (X6).**
 
 ## Plan (in order)
+
+See `docs/plan_e5_e6.md` for the E5/E6/data/environments plan (2026-12-24).
+
 
 - ~~X5 E1 closed loop~~ done. ~~X6 open-loop modifier screen~~ done.
 - **X8 E4 closed loop** (running, stage 1 of 2): lift height and approach side, w = 3, 5, 7, 10,

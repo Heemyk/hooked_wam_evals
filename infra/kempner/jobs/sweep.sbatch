@@ -24,6 +24,7 @@ KIND=$(sed -n 's/^kind *= *"\(.*\)"/\1/p' "$REPO/$SPEC")
 case "$KIND" in
   screen) CLIENT=scripts/screen_modifiers.py ;;  # open-loop screen
   check) CLIENT=scripts/check_controls.py ;;     # exactness checks with recorded inputs
+  invert) CLIENT=scripts/invert_chunks.py ;;     # E6 flow-reversal round trips + B1 noise split
   *) CLIENT=scripts/sweep_worker.py ;;           # closed-loop sweep
 esac
 SWEEP_DIR=$RUNS/$NAME

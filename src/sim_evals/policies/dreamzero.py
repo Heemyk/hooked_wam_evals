@@ -76,6 +76,7 @@ class DreamZeroClient(ChunkedPolicy):
         open_loop_horizon: int = 8,
         instrumented: bool = True,
         record_activations: bool = True,
+        record_every: int = 1,
         noise: NoiseMode = NoiseMode.per_chunk,
         fixed_noise_seed: int = 1140,
         settings: tuple[DZSettings, ...] = (DZSettings(),),  # one per variant, paired on the seed
@@ -84,6 +85,7 @@ class DreamZeroClient(ChunkedPolicy):
         self.client = RoboArenaWsClient(host, port, path)
         self.instrumented = instrumented
         self.record_activations = record_activations
+        self.record_every = max(1, record_every)
         self.noise = noise
         self.fixed_noise_seed = fixed_noise_seed
         if not settings:
@@ -171,7 +173,7 @@ class DreamZeroClient(ChunkedPolicy):
 
         s = self.current
         vs, as_ = self._seeds(chunk_index)
-        control: dict[str, object] = dict(video_seed=vs, action_seed=as_, record=self.record_activations,
+        control: dict[str, object] = dict(video_seed=vs, action_seed=as_, record=self.record_activations and chunk_index % self.record_every == 0,
                                           chunk_index=chunk_index, cfg_scale=s.cfg_scale)
         prompt = instruction
         ref_debug = None

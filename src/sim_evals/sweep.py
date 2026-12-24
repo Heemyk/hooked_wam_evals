@@ -107,6 +107,7 @@ class SweepSpec:
     max_steps: int = 450
     stop_after_success_steps: int = -1  # full episodes by default (behaviour after success is data too)
     video_scale: float = 0.5
+    record_every: int = 1  # server records activations on every k-th chunk (~11 MB per recorded chunk)
     description: str = ""
 
     def __post_init__(self) -> None:

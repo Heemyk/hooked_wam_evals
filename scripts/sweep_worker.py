@@ -90,7 +90,8 @@ def run_scene(cfg: Config, spec: SweepSpec, todo: list) -> None:
         env = make_env(scene, cfg.device)
         names = state_names(env)
         conds = sorted({c.condition for c in todo}, key=lambda c: c.key)
-        policy = DreamZeroClient(cfg.host, cfg.port, record_activations=cfg.record_activations, noise=cfg.noise,
+        policy = DreamZeroClient(cfg.host, cfg.port, record_activations=cfg.record_activations,
+                                 record_every=spec.record_every, noise=cfg.noise,
                                  settings=tuple(DZSettings(**c.settings()) for c in conds))
         job = os.environ.get("SLURM_JOB_ID", "local")
         write_json(cfg.sweep_dir / "workers" / f"task{cfg.task:03d}-s{scene}-{job}.json", {

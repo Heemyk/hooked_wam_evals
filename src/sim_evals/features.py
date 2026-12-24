@@ -147,6 +147,10 @@ def episode_features(ep_dir: Path, segment_start: int = 0) -> Features:
         f["first_success_step"] = int(f["first_success_step"]) - st
     f["time_to_success_s"] = f["first_success_step"] * DT if f["first_success_step"] >= 0 else NAN
 
+    # Final object position relative to the target centre (robot base frame: +x forward, +y left)
+    f["place_offset_x_m"] = float(src[-1, 0] - obj[-1, ti, 0])
+    f["place_offset_y_m"] = float(src[-1, 1] - obj[-1, ti, 1])
+
     g, r, attempts = carry_phase(act[:, -1], src[:, 2])
     f["grasp_attempts"] = attempts
     f["time_to_grasp_s"] = g * DT if g is not None else NAN
