@@ -70,6 +70,23 @@ only the video noise moves the actions about as much as changing both; changing 
 noise moves them much less.
 *Wrong if:* action-noise-only changes are comparable to video-noise-only changes. *Why it
 matters:* DSRL- and FRS-style steering of the action noise alone would then be weak for DreamZero.
+*Prior evidence (LoRN, arXiv 2611.23628, on DreamZero-14B in RoboLab):* supported. Resampling video noise changes actions several times more than resampling action noise, and video-noise RL steering beats DSRL on action noise (+26 vs +7 points across WAMs). B1 here is a replication with behaviour features.
+
+**H9 (DreamZero's actions read the imagined future, mostly before contact).** Swapping the
+imagined video for another rollout's (actions denoised against a clamped donor video) moves the
+actions towards the donor's. The effect is largest in approach and smallest in carry and release.
+*Wrong if:* a donor swap moves actions no more than the seed spread (DreamZero would then be "Fast-WAM-like": the
+present-state representation, not the imagined future, drives actions), or the effect is flat
+across phases. *Prior work:* yes for Cosmos 3 (NeurIPS 2026, mostly via future-token K/V), barely
+for Fast-WAM's architecture. ProWAM predicts the phase pattern. Test: X18.
+
+**H10 (readable is not writable, and writing works mid-depth).** For behaviour labels (lift height,
+approach side, placed), linear decodability rises with depth, but adding the decoded direction
+changes behaviour only at intermediate blocks (around 15–25 of 40). Late-block writes either do
+nothing or break the rollout. *Wrong if:* write effectiveness tracks probe accuracy (best where
+readability is best), or no block's write moves behaviour beyond seed spread at a success cost
+under 10 points. *Prior work:* REINS (video DiTs), physics CAVs (VideoMAE). Test: X10 for
+readability, X13 for writing.
 
 ## Metrics (as of 2026-12-23)
 
@@ -309,6 +326,9 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
   → **Rerun systematically with every modifier (X6).**
 
 ## Plan (in order)
+
+*2026-12-24: the literature pass (`docs/literature.md`) added X12–X20 and hypotheses H9–H10. The revised order is in `docs/plan_e5_e6.md` ("Order of work").*
+
 
 See `docs/plan_e5_e6.md` for the E5/E6/data/environments plan (2026-12-24).
 

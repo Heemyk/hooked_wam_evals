@@ -150,10 +150,53 @@ breadth. PolaRiS after, for visual realism.
   activations would show whether the modifier's representation changes with w before behaviour
   does.
 
+## Ideas from the literature (2026-12-24)
+
+Full per-paper notes are in `docs/literature.md`, which covers the thesis references plus recent WAM work found while searching. What changes for this plan:
+
+**Prior results that reframe ours.**
+- **LoRN (arXiv 2611.23628)** already measured B1 on DreamZero-14B. Actions are several times more sensitive to video noise than to action noise. Video-noise RL steering lifts RoboLab success by 18–45 points; DSRL on action noise adds about 7. DreamZero tolerates noise norms of 0.1–1.2× typical. B1 becomes a replication in our scenes. E6's norm-ratio check is a weak plausibility test for this model, so add StressDream's isotropy and spectral-whiteness tests on inverted noise.
+- **"How do WAMs use their imagined futures?" (NeurIPS 2026)** and **WA-LQR (arXiv 2607.14943)** do our E5 → steering program on Cosmos 3, Cosmos-Policy, DiT4DiT and LingBot-VA, not DreamZero:
+  - donor futures redirect Cosmos 3 actions, and 83–88% of that runs through future-token K/V;
+  - linear separability (top-3 PCs + SVM) predicts steerability;
+  - contrastive ActAdd and LQR steering gain up to +41% robustness.
+
+  Our distinct contribution is *semantic modifiers and behaviour style* on a *14B autoregressive WAM with real-frame KV replacement*.
+- **Fast-WAM (arXiv 2603.16666)** is the counter-hypothesis: for its architecture, test-time imagination barely matters; video co-training does.
+
+**Method changes for E5.**
+1. **Leakage is the main threat (CVG, arXiv 2605.14988).** The prompt enters every block through cross-attention, so decoding "modifier vs none" is trivially possible. Lead with:
+   - (a) behaviour-from-activations under a fixed prompt (natural variation);
+   - (b) transfer to paraphrases and held-out modifiers, using an anchoring-style retrieval probe (linear heads from pooled tokens into a frozen text-embedding space, InfoNCE, Recall@1 on held-out modifiers);
+   - (c) wrong-label controls.
+2. **Add a top-3-PC linear-SVM hinge loss** per site to `probe_blocks.py fit`, comparable with WA-LQR's separability numbers.
+3. **Report both maps.** Readable-where (probe/SPCA spectrum per block) and writable-where (write sweep). REINS and the physics-CAV paper both find information rises with depth but writing works only at mid-depth (~50%).
+4. **Score with CMI.** Compute ReSteer's I(A; L | S) per state and phase from X6 (KDE over actions under each prompt). It is a principled replacement for "seed-spread units" and says where a probe *should* find usable modifier information.
+
+**New experiments**, numbered after X11. The full table with costs is at the end of `docs/literature.md`.
+- **X12:** empty-prompt and counterfactual-prompt controls (CAG). How much does language matter at all in our scenes? The cheapest missing control.
+- **X12b:** subtask prompt sequence, LFP-style (each change resets DreamZero's history).
+- **X13:** REINS-style activation addition. Use SPCA, diff-in-means and probe-weight directions from existing pooled activations. Add at a mid block, first half of steps, on both CFG ranks, with per-channel norm preservation and λ from activation scale. Needs an add-vector option in `ChunkControl`.
+- **X14:** FK / best-of-N over seeds with an x̂0-action reward (e.g. TCP height). Stays on-manifold, in contrast to the keep_low collapse under guidance.
+- **X15:** an E5 `placed` probe as a value function for best-of-N (Cosmos-Policy-style planning).
+- **X16:** manifold steering along splines through activation centroids binned by realised behaviour (Goodfire).
+- **X17:** visual-context steering: prefill history from a "lift high" episode, or draw a marker on the conditioning frame (GR00T 2's visual steering, here without mid-training).
+- **X18:** imagined-future donor swap on DreamZero, the highest-value new item. Clamp the video stream to a stored latent from another rollout while actions denoise (extends E6 `inject`). Run with a Fast-WAM control (video kept at high noise) and report the shift by phase (ProWAM predicts approach > carry).
+- **X19:** Robometer preference scoring of existing rollout videos as a modifier-agnostic instruction-following metric.
+- **X20:** CMI by phase from X6 (CPU).
+
+**Framing points for the thesis.**
+- Our absolute success rates come from DreamZero *without* sim co-training (PolaRiS needs co-training for real-to-sim correlation), so only paired, relative claims are safe.
+- DreamZero erases imagined-video edits every chunk, because real frames replace predictions in the KV cache. Steering must be applied every chunk, and persistence should be measured RolloutFaith-style.
+
 ## Order of work
 
 1. Stage 0 block analysis on E1 + X8 (CPU, existing data). In parallel: implement E6 server mode.
 2. X9 prompt-contrast closed loop (E5a stage 1), ~75 GPU-h.
-3. E6 run (~3 node-hours) once the server mode passes its exactness checks.
-4. E5a stage 1 analysis → choose blocks → E5b server options.
-5. Scene randomisation; RoboLab port; then the large E5b dataset across environments.
+3. E6 run (~3 node-hours) once the server mode passes its exactness checks. Add typical-set tests (isotropy, spectral) to `analyze_inversion.py`.
+4. Free analyses on existing data: X20 (CMI by phase), SPCA spectra per block, 3-PC SVM separability.
+5. X12 (empty/counterfactual prompt), about 2 GPU-h. Run early: it sets the scale for every modifier effect.
+6. E5a stage 1 analysis with leak controls and the retrieval probe → choose blocks → E5b server options. These should include cross-attention maps for object tokens and an add-vector hook (X13) and a video-clamp option (X18) in the same server change.
+7. X18 donor swap and X13 activation addition, the two central causal tests.
+8. Scene randomisation; RoboLab port (LoRN's DreamZero-14B RoboLab base rates are a sanity target); then the large E5b dataset across environments.
+9. X14/X15/X16/X17/X19 as time allows.
