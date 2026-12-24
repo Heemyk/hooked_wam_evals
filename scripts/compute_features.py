@@ -25,6 +25,8 @@ def main(roots: list[Path], out: Path = Path("features.csv")) -> None:
             row = {"run": str(ep.parent.parent), "episode": m["episode"], "seed": m["seed"],
                    "scene": m["scene"], "modifier": m["modifier"] or "",
                    "policy": run["policy"]["policy"],
+                   "first_success_step": m.get("first_success_step", -1),
+                   **{f"variant_{k}": v for k, v in m.get("variant", {}).items()},
                    **episode_features(ep, segment_start=m["modifier_from_step"])}
             rows.append(row)
     if not rows:
