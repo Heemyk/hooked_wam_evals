@@ -54,6 +54,23 @@ def smoke(scene: int, out_dir: Path, t0: float) -> None:
         print("SMOKE", k, img.shape, img.dtype, round(float(img.mean()), 1), flush=True)
     s = capture_state(env)
     print("SMOKE objects", s["object_pos"].round(3).tolist(), flush=True)
+    # World AABBs next to the root positions: the success check needs receptacle rim heights,
+    # and each mesh's root sits at a different height relative to its geometry.
+    import isaaclab.sim as sim_utils
+    from pxr import Usd, UsdGeom
+
+    scene = env.unwrapped.scene
+    cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_])
+    for name, obj in scene.rigid_objects.items():
+        regex = obj.cfg.prim_path.replace("{ENV_REGEX_NS}", scene.env_regex_ns)
+        prim = sim_utils.find_first_matching_prim(regex, scene.stage)
+        if prim is None:
+            print("SMOKE bbox", name, "no prim matches", regex, flush=True)
+            continue
+        box = cache.ComputeWorldBound(prim).ComputeAlignedRange()
+        lo, hi = [round(float(v), 3) for v in box.GetMin()], [round(float(v), 3) for v in box.GetMax()]
+        root = obj.data.root_pos_w.torch[0].cpu().numpy().round(3).tolist()
+        print("SMOKE bbox", name, "root", root, "min", lo, "max", hi, flush=True)
     env.close()
 
 

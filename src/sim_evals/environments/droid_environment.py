@@ -21,10 +21,20 @@ from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.envs import ManagerBasedRLEnv, ManagerBasedRLEnvCfg
 from isaaclab.sensors import CameraCfg
+from isaaclab_isaacsim.physics import PhysxCfg
 
 from .nvidia_droid import NVIDIA_DROID
 
 DATA_PATH = Path(__file__).parent / "../../../assets/"
+ROBOLAB_PATH = DATA_PATH / "robolab"  # infra/kempner/jobs/fetch_robolab.sbatch puts RoboLab here
+
+# Quaternions are xyzw (Isaac Lab >= 3.0).
+
+# Render size of all three cameras. DreamZero receives 180x320 (resize_with_pad, same 16:9).
+# 360x640 was tried on 2026-12-22: no speed-up (5.0 env steps/s either way; rendering is not the
+# bottleneck), so this stays at 720x1280 for consistency with earlier data. Changing it changes
+# policy inputs: keep it fixed within a dataset.
+CAM_H, CAM_W = 720, 1280
 
 @configclass
 class SceneCfg(InteractiveSceneCfg):
@@ -40,8 +50,8 @@ class SceneCfg(InteractiveSceneCfg):
 
     external_cam = CameraCfg(
         prim_path="{ENV_REGEX_NS}/external_cam",
-        height=720,
-        width=1280,
+        height=CAM_H,
+        width=CAM_W,
         data_types=["rgb"],
         spawn=sim_utils.PinholeCameraCfg(
             focal_length=2.1,
@@ -50,14 +60,14 @@ class SceneCfg(InteractiveSceneCfg):
             vertical_aperture=3.024,
         ),
         offset=CameraCfg.OffsetCfg(
-            pos=(0.05, 0.57, 0.66), rot=(-0.393, -0.195, 0.399, 0.805), convention="opengl"
+            pos=(0.05, 0.57, 0.66), rot=(-0.195, 0.399, 0.805, -0.393), convention="opengl"
         ),
     )
 
     external_cam_2 = CameraCfg(
         prim_path="{ENV_REGEX_NS}/external_cam_2",
-        height=720,
-        width=1280,
+        height=CAM_H,
+        width=CAM_W,
         data_types=["rgb"],
         spawn=sim_utils.PinholeCameraCfg(
             focal_length=2.1,
@@ -66,14 +76,14 @@ class SceneCfg(InteractiveSceneCfg):
             vertical_aperture=3.024,
         ),
         offset=CameraCfg.OffsetCfg(
-            pos=(0.05, -0.57, 0.66), rot=(0.805, 0.399, -0.195, -0.393), convention="opengl"
+            pos=(0.05, -0.57, 0.66), rot=(0.399, -0.195, -0.393, 0.805), convention="opengl"
         ),
     )
 
     wrist_cam = CameraCfg(
         prim_path="{ENV_REGEX_NS}/robot/Gripper/Robotiq_2F_85/base_link/wrist_cam",
-        height=720,
-        width=1280,
+        height=CAM_H,
+        width=CAM_W,
         data_types=["rgb"],
         spawn=sim_utils.PinholeCameraCfg(
             focal_length=2.8,
@@ -82,12 +92,26 @@ class SceneCfg(InteractiveSceneCfg):
             vertical_aperture=3.024,
         ),
         offset=CameraCfg.OffsetCfg(
-            pos=(0.011, -0.031, -0.074), rot=(-0.420, 0.570, 0.576, -0.409), convention="opengl"
+            pos=(0.011, -0.031, -0.074), rot=(0.570, 0.576, -0.409, -0.420), convention="opengl"
         ),
     )
 
     def dynamic_scene(self, scene_name: str):
-        environment_path = DATA_PATH / f"scene{scene_name}.usd"
+        from sim_evals.tasks import SCENES  # Isaac-free
+
+        spec = SCENES.get(int(scene_name))
+        if spec is not None and spec.usd:
+            # RoboLab scene: objects and fixtures only, so add RoboLab's default background
+            # (home_office HDR dome, intensity 500); the sphere light above is RoboLab's default too.
+            environment_path = ROBOLAB_PATH / "assets" / "scenes" / f"{spec.usd}.usda"
+            hdr = ROBOLAB_PATH / "assets" / "backgrounds" / "default" / "home_office.exr"
+            self.background = AssetBaseCfg(
+                prim_path="/World/background",
+                spawn=sim_utils.DomeLightCfg(texture_file=str(hdr), intensity=500.0,
+                                             visible_in_primary_ray=True, texture_format="latlong"),
+            )
+        else:
+            environment_path = DATA_PATH / f"scene{scene_name}.usd"
         scene = AssetBaseCfg(
                 prim_path="{ENV_REGEX_NS}/scene",
                 spawn = sim_utils.UsdFileCfg(
@@ -99,7 +123,7 @@ class SceneCfg(InteractiveSceneCfg):
         stage = Usd.Stage.Open(
             str(environment_path)
         )
-        scene_prim = stage.GetPrimAtPath("/World")
+        scene_prim = stage.GetDefaultPrim() if stage.HasDefaultPrim() else stage.GetPrimAtPath("/World")
         children = scene_prim.GetChildren()
 
         for child in children:
@@ -111,7 +135,7 @@ class SceneCfg(InteractiveSceneCfg):
             print(f"Found rigid body: {name}")
             pos = child.GetAttribute("xformOp:translate").Get()
             rot = child.GetAttribute("xformOp:orient").Get()
-            rot = (rot.GetReal(), rot.GetImaginary()[0], rot.GetImaginary()[1], rot.GetImaginary()[2])
+            rot = (*rot.GetImaginary(), rot.GetReal())  # xyzw
             asset = RigidObjectCfg(
                         prim_path=f"{{ENV_REGEX_NS}}/scene/{name}",
                         spawn=None,
@@ -136,15 +160,10 @@ class BinaryJointPositionZeroToOneAction(BinaryJointPositionAction):
             # true: close, false: open
             binary_mask = actions > 0.5
         # compute the command
-        self._processed_actions = torch.where(
-            binary_mask, self._close_command, self._open_command
-        )
+        # in place, like the base class (a captured apply_actions reads this buffer)
+        self._processed_actions[:] = torch.where(binary_mask, self._close_command, self._open_command)
         if self.cfg.clip is not None:
-            self._processed_actions = torch.clamp(
-                self._processed_actions,
-                min=self._clip[:, :, 0],
-                max=self._clip[:, :, 1],
-            )
+            self._processed_actions.clamp_(min=self._clip[:, :, 0], max=self._clip[:, :, 1])
 
 
 @configclass
@@ -189,7 +208,7 @@ def arm_joint_pos(
     joint_indices = [
         i for i, name in enumerate(robot.data.joint_names) if name in joint_names
     ]
-    joint_pos = robot.data.joint_pos[0, joint_indices]
+    joint_pos = robot.data.joint_pos.torch[0, joint_indices]
     return joint_pos
 
 
@@ -201,7 +220,7 @@ def gripper_pos(
     joint_indices = [
         i for i, name in enumerate(robot.data.joint_names) if name in joint_names
     ]
-    joint_pos = robot.data.joint_pos[0, joint_indices]
+    joint_pos = robot.data.joint_pos.torch[0, joint_indices]
 
     # rescale
     joint_pos = joint_pos / (np.pi / 4)
@@ -220,7 +239,7 @@ class ObservationCfg:
             func=gripper_pos, noise=noise.GaussianNoiseCfg(std=0.05), clip=(0, 1)
         )
         external_cam = ObsTerm(
-                func=mdp.observations.image,
+                func=mdp.image_rgb,
                 params={
                     "sensor_cfg": SceneEntityCfg("external_cam"),
                     "data_type": "rgb",
@@ -228,7 +247,7 @@ class ObservationCfg:
                     }
                 )
         external_cam_2 = ObsTerm(
-                func=mdp.observations.image,
+                func=mdp.image_rgb,
                 params={
                     "sensor_cfg": SceneEntityCfg("external_cam_2"),
                     "data_type": "rgb",
@@ -236,7 +255,7 @@ class ObservationCfg:
                     }
                 )
         wrist_cam = ObsTerm(
-                func=mdp.observations.image,
+                func=mdp.image_rgb,
                 params={
                     "sensor_cfg": SceneEntityCfg("wrist_cam"),
                     "data_type": "rgb",
@@ -251,10 +270,39 @@ class ObservationCfg:
     policy: PolicyCfg = PolicyCfg()
 
 
+def _quat_mul_xyzw(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+    ax, ay, az, aw = a.unbind(-1)
+    bx, by, bz, bw = b.unbind(-1)
+    return torch.stack([aw * bx + ax * bw + ay * bz - az * by,
+                        aw * by - ax * bz + ay * bw + az * bx,
+                        aw * bz + ax * by - ay * bx + az * bw,
+                        aw * bw - ax * bx - ay * by - az * bz], -1)
+
+
+def reset_scene_with_layout(env: ManagerBasedRLEnv, env_ids: torch.Tensor | slice):
+    """reset_scene_to_default, then move objects to the poses in ``env.sim_evals_layout``
+    ({object name: (x, y, yaw)} in the env frame; yaw about world z on top of the authored
+    orientation; height kept from the authored pose). No attribute or None = authored scene."""
+    mdp.reset_scene_to_default(env, env_ids)
+    layout = getattr(env, "sim_evals_layout", None)
+    if not layout:
+        return
+    for name, (x, y, yaw) in layout.items():
+        obj = env.scene[name]
+        pose = obj.data.default_root_pose.torch[env_ids].clone()
+        pose[:, 0] = x
+        pose[:, 1] = y
+        pose[:, :3] += env.scene.env_origins[env_ids]
+        rz = torch.tensor([0.0, 0.0, float(np.sin(yaw / 2)), float(np.cos(yaw / 2))],
+                          device=pose.device, dtype=pose.dtype).expand(pose.shape[0], 4)
+        pose[:, 3:7] = _quat_mul_xyzw(rz, pose[:, 3:7])
+        obj.write_root_pose_to_sim_index(root_pose=pose, env_ids=env_ids)
+
+
 @configclass
 class EventCfg:
     """Configuration for events."""
-    reset_all = EventTerm(func=mdp.reset_scene_to_default, mode="reset")
+    reset_all = EventTerm(func=reset_scene_with_layout, mode="reset")
 
 @configclass
 class CommandsCfg:
@@ -291,17 +339,16 @@ class EnvCfg(ManagerBasedRLEnvCfg):
     def __post_init__(self):
         self.episode_length_s = 30
 
-        self.viewer.eye = (4.5, 0.0, 6.0)
-        self.viewer.lookat = (0.0, 0.0, 0.0)
-
         self.decimation = 8
         self.sim.dt = 1 / (15 * 8)
         self.sim.render_interval = self.decimation
 
-        self.sim.physx.enable_ccd = True
-        self.sim.physx.gpu_temp_buffer_capacity = 2**30
-        self.sim.physx.gpu_heap_capacity = 2**30
-        self.sim.physx.gpu_collision_stack_size = 2**30
+        self.sim.physics = PhysxCfg(
+            enable_ccd=True,
+            gpu_temp_buffer_capacity=2**30,
+            gpu_heap_capacity=2**30,
+            gpu_collision_stack_size=2**30,
+        )
         self.rerender_on_reset = True
 
     
