@@ -1,0 +1,106 @@
+# X8 / E4 closed loop (docs/experiment_log.md): does modifier-only guidance on the video steer
+# behaviour in closed loop, monotonically in w, before success collapses? (H4, H5)
+# Modifiers: the two candidate pairs from the X6 screen (lift height, approach side); speed is
+# dropped (X6: "slowly" and "quickly" push the same way). "now" = neutral control: any change.
+# w sampled in single digits around DreamZero's default 5, then 10 and 15. (w = 5 gives the same
+# video guidance as writing the modifier into the prompt; the actions keep the base prompt.)
+# Staged: seeds 0-4 first (~65 GPU-h). More seeds need a new sweep name: write_spec refuses a
+# changed spec in an existing sweep directory.
+# Run with --array=0-7.
+name = "x8-e4-closed-loop"
+description = "E4 modifier-only video guidance, w 3/5/7/10/15; lift height and approach side; neutral control"
+scenes = [1, 2, 3]
+seeds = [0, 1, 2, 3, 4]
+max_steps = 450
+stop_after_success_steps = -1
+
+[[conditions]]
+modifier = "none"
+
+[[conditions]]
+modifier = "lift_high"
+mod_w = 3.0
+
+[[conditions]]
+modifier = "lift_high"
+mod_w = 5.0
+
+[[conditions]]
+modifier = "lift_high"
+mod_w = 7.0
+
+[[conditions]]
+modifier = "lift_high"
+mod_w = 10.0
+
+[[conditions]]
+modifier = "lift_high"
+mod_w = 15.0
+
+[[conditions]]
+modifier = "keep_low"
+mod_w = 3.0
+
+[[conditions]]
+modifier = "keep_low"
+mod_w = 5.0
+
+[[conditions]]
+modifier = "keep_low"
+mod_w = 7.0
+
+[[conditions]]
+modifier = "keep_low"
+mod_w = 10.0
+
+[[conditions]]
+modifier = "keep_low"
+mod_w = 15.0
+
+[[conditions]]
+modifier = "from_left"
+mod_w = 3.0
+
+[[conditions]]
+modifier = "from_left"
+mod_w = 5.0
+
+[[conditions]]
+modifier = "from_left"
+mod_w = 7.0
+
+[[conditions]]
+modifier = "from_left"
+mod_w = 10.0
+
+[[conditions]]
+modifier = "from_left"
+mod_w = 15.0
+
+[[conditions]]
+modifier = "from_right"
+mod_w = 3.0
+
+[[conditions]]
+modifier = "from_right"
+mod_w = 5.0
+
+[[conditions]]
+modifier = "from_right"
+mod_w = 7.0
+
+[[conditions]]
+modifier = "from_right"
+mod_w = 10.0
+
+[[conditions]]
+modifier = "from_right"
+mod_w = 15.0
+
+[[conditions]]
+modifier = "neutral"
+mod_w = 5.0
+
+[[conditions]]
+modifier = "neutral"
+mod_w = 15.0

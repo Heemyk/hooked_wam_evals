@@ -1,0 +1,11 @@
+# X18: imagined-future donor swap (docs/plan_e5_e6.md, literature: "How do WAMs use their
+# imagined futures?", Fast-WAM). Open loop at the X6 states (4 phases x 3 validation episodes),
+# 4 seeds = 48 units x 10 queries = 480 queries (~2 GPU-h). scripts/invert_chunks.py, mode swap.
+# Run with --array=0-1.
+kind = "invert"
+mode = "swap"
+name = "x18-donor-swap"
+description = "Swap the imagined video between seeds and between prompts; video-at-noise control"
+episodes = ["validate/cells/s1-none-w5-seed000", "validate/cells/s2-none-w5-seed000", "validate/cells/s3-none-w5-seed000"]
+seeds = 4
+swap_modifiers = ["lift_high", "place_left"]
