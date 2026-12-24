@@ -1,19 +1,23 @@
-"""Analyse the open-loop modifier screen (scripts/screen_modifiers.py) into summary.md / summary.json.
+"""Analyse the open-loop modifier screen (scripts/screen_modifiers.py) into summary.md.
 
   python scripts/analyze_modifier_screen.py runs/x6-modifier-screen
 
 Per query, metrics on the planned chunk (fingertip path from forward kinematics, start state
-included):
+included, robot base frame: +x forward, +y left):
   plan_lift   highest planned fingertip height minus the start height (m)       lift modifiers
-  plan_side   mean sideways offset from the paired base plan, + = left of the     side modifiers
-              base plan's direction of travel (m)
-  plan_step   mean commanded joint step (rad per tick)                            speed modifiers
+  plan_side   mean sideways offset from the paired base plan along robot +y,     side modifiers
+              + = robot's left (m). A fixed direction: the base plan's own travel
+              direction is noise near grasp and release, where it moves ~1 cm
+  plan_step   mean commanded joint step (rad per tick; reported as rad/s at 15 Hz) speed modifiers
   act_dist    RMS joint difference from the paired base plan over the 8 executed steps (rad)
 
 Every effect is paired: the same (state, seed) under the base instruction (at the same strength
-for the plain arm; at strength 5 for E4 and clamped). It is divided by the seed spread: the SD
-across seeds of the base plan's metric at that state (for act_dist: the mean RMS distance between
-two seeds' base plans). |effect| ~ 1 means as large as changing the noise.
+for the plain arm; at strength 5 for E4 and clamped). It is divided by the seed spread of the base
+plan at that strength, pooled over the states of a phase (RMS of the per-state SDs across seeds;
+for act_dist, RMS of the mean distance between two seeds' base plans): a per-state SD from 4 seeds
+is too noisy to divide by. |effect| ~ 1 means as large as changing the noise. Raw units (cm,
+rad/s, rad) are printed next to every ratio, and the pooled spreads and base travel per phase are
+tabulated, because spreads near zero (lift during approach) make ratios meaningless.
 """
 
 from __future__ import annotations
@@ -30,83 +34,116 @@ import tyro
 from sim_evals.tasks import MODIFIERS
 
 EXECUTED = 8  # actions executed per chunk in closed loop
+CONTROL_HZ = 15.0
+PHASES = ("approach", "pre_grasp", "carry", "pre_release")  # screen_modifiers.PHASES
+METRICS = ("lift", "side", "step", "dist")
+RAW = {"lift": "d_lift", "step": "d_step", "side": "plan_side", "dist": "act_dist"}
+UNIT = {"lift": (100.0, "cm", 2), "side": (100.0, "cm", 2), "step": (CONTROL_HZ, "rad/s", 3), "dist": (1.0, "rad", 3)}
 
 
-def load(sweep_dir: Path) -> tuple[list[dict], dict[str, np.ndarray]]:
+def load(sweep_dir: Path) -> tuple[list[dict], dict[str, np.ndarray], str]:
+    """Rows with saved arrays (last row per key: a resumed screen re-runs some queries), the
+    arrays, and a one-line account of what was dropped."""
     rows, arrays = [], {}
     for f in sorted((sweep_dir / "screen").glob("task*.jsonl")):
         rows += [json.loads(line) for line in f.open()]
         npz = f.with_suffix(".npz")
         if npz.exists():
             arrays.update(dict(np.load(npz)))
-    return [r for r in rows if f"{r['key']}|tcp" in arrays], arrays
+    last = {r["key"]: r for r in rows}
+    kept = [r for r in last.values() if f"{r['key']}|tcp" in arrays and f"{r['key']}|actions" in arrays]
+    note = (f"{len(rows)} rows read; dropped {len(rows) - len(last)} duplicate rows (re-run queries, last kept) "
+            f"and {len(last) - len(kept)} rows without saved arrays")
+    print(note)
+    return kept, arrays, note
 
 
 def plan_metrics(tcp: np.ndarray, act: np.ndarray, start_q: np.ndarray) -> dict[str, float]:
     q = np.vstack([start_q[None], act[:, :7]])
     return {"plan_lift": float(tcp[:, 2].max() - tcp[0, 2]),
+            "plan_y": float(tcp[:, 1].mean()),
             "plan_step": float(np.linalg.norm(np.diff(q, axis=0), axis=1).mean())}
 
 
+def assign_phases(rows: list[dict]) -> str:
+    """Rows from screens before rows carried their phase: label by chunk order within the episode
+    (only when the episode has 4 distinct state chunks; otherwise "unknown")."""
+    chunks_of = defaultdict(set)
+    for r in rows:
+        chunks_of[r["episode"]].add(r["chunk"])
+    n_old = 0
+    for r in rows:
+        if "phase" not in r:
+            n_old += 1
+            ch = sorted(chunks_of[r["episode"]])
+            r["phase"] = PHASES[ch.index(r["chunk"])] if len(ch) == len(PHASES) else "unknown"
+    return f"{n_old} rows without a recorded phase, labelled by chunk order" if n_old else ""
+
+
+def phase_order(names) -> list[str]:
+    return sorted(set(names), key=lambda p: (PHASES.index(p.split("+")[0]) if p.split("+")[0] in PHASES
+                                              else len(PHASES), p))
+
+
 def main(sweep_dir: tyro.conf.Positional[Path]) -> None:
-    rows, arr = load(sweep_dir)
+    rows, arr, load_note = load(sweep_dir)
     if not rows:
         raise SystemExit("no screen results yet")
-    by_key = {r["key"]: r for r in rows}
+    phase_note = assign_phases(rows)
     for r in rows:
         r.update(plan_metrics(arr[f"{r['key']}|tcp"], arr[f"{r['key']}|actions"], arr[f"{r['unit']}|q0"]))
     units = defaultdict(dict)
     for r in rows:
         units[r["unit"]][r["name"]] = r
 
+    def spread_cfg(r: dict) -> float:
+        return float(r["cfg_scale"]) if r["arm"] == "plain" else 5.0
+
     def paired_base(r: dict) -> dict | None:
-        name = f"base/w{r['cfg_scale']:g}" if r["arm"] == "plain" else "base/w5"
-        return units[r["unit"]].get(name)
+        return units[r["unit"]].get(f"base/w{spread_cfg(r):g}")
 
     for r in rows:
         b = paired_base(r)
         if b is None:
             continue
         tcp, tb = arr[f"{r['key']}|tcp"], arr[f"{b['key']}|tcp"]
-        u = tb[-1, :2] - tb[0, :2]
-        left = np.array([-u[1], u[0]]) / (np.linalg.norm(u) + 1e-9)
-        r["plan_side"] = float(((tcp[:, :2] - tb[:, :2]) @ left).mean())
+        r["plan_side"] = float((tcp[:, 1] - tb[:, 1]).mean())  # robot +y = left
         a, ab = arr[f"{r['key']}|actions"], arr[f"{b['key']}|actions"]
         r["act_dist"] = float(np.sqrt(((a[:EXECUTED, :7] - ab[:EXECUTED, :7]) ** 2).mean()))
         r["d_lift"] = r["plan_lift"] - b["plan_lift"]
         r["d_step"] = r["plan_step"] - b["plan_step"]
 
-    # seed spread per state (scene, chunk), from the base plan at strength 5
-    spread: dict[tuple, dict[str, float]] = {}
+    # Seed spread per state and strength, from the base plan at that strength: key
+    # (episode, scene, chunk, cfg_scale). Then pooled over the states of a phase (RMS).
     by_state = defaultdict(list)
     for r in rows:
-        if r["name"] == "base/w5":
-            by_state[(r["scene"], r["chunk"])].append(r)
-    for st, rs in by_state.items():
+        if r["arm"] == "base" and r["name"].startswith("base/w"):
+            by_state[(r["episode"], r["scene"], r["chunk"], float(r["cfg_scale"]))].append(r)
+    var_by = defaultdict(lambda: defaultdict(list))  # (phase, cfg) -> metric -> per-state variances
+    for (_, _, _, cfg), rs in by_state.items():
         if len(rs) < 2:
             continue
         acts = [arr[f"{r['key']}|actions"][:EXECUTED, :7] for r in rs]
-        tcps = [arr[f"{r['key']}|tcp"] for r in rs]
-        side_pairs = []
-        for (i, j) in combinations(range(len(rs)), 2):
-            u = tcps[i][-1, :2] - tcps[i][0, :2]
-            left = np.array([-u[1], u[0]]) / (np.linalg.norm(u) + 1e-9)
-            side_pairs.append(abs(((tcps[j][:, :2] - tcps[i][:, :2]) @ left).mean()))
-        spread[st] = {
-            "lift": float(np.std([r["plan_lift"] for r in rs], ddof=1)),
-            "step": float(np.std([r["plan_step"] for r in rs], ddof=1)),
-            "side": float(np.mean(side_pairs)),
-            "dist": float(np.mean([np.sqrt(((acts[i] - acts[j]) ** 2).mean())
-                                   for i, j in combinations(range(len(rs)), 2)])),
-        }
+        v = var_by[(rs[0]["phase"], cfg)]
+        v["lift"].append(np.var([r["plan_lift"] for r in rs], ddof=1))
+        v["step"].append(np.var([r["plan_step"] for r in rs], ddof=1))
+        v["side"].append(np.var([r["plan_y"] for r in rs], ddof=1))
+        v["dist"].append(np.mean([np.sqrt(((acts[i] - acts[j]) ** 2).mean())
+                                  for i, j in combinations(range(len(rs)), 2)]) ** 2)
+    pooled = {k: {m: float(np.sqrt(np.mean(v[m]))) for m in METRICS} | {"n": len(v["lift"])}
+              for k, v in var_by.items()}
 
     def eff(r: dict, metric: str) -> float:
-        sp = spread.get((r["scene"], r["chunk"]))
-        if sp is None:
-            return math.nan
-        m = {"lift": "d_lift", "step": "d_step", "side": "plan_side", "dist": "act_dist"}[metric]
-        v = r.get(m)
-        return v / sp[metric] if v is not None and sp[metric] > 0 else math.nan
+        sp = pooled.get((r["phase"], spread_cfg(r)))
+        v = r.get(RAW[metric])
+        return v / sp[metric] if sp is not None and v is not None and sp[metric] > 0 else math.nan
+
+    def raw(r: dict, metric: str) -> float:
+        v = r.get(RAW[metric])
+        return v * UNIT[metric][0] if v is not None else math.nan
+
+    def fmt_raw(x: float, metric: str) -> str:
+        return f"{x:+.{UNIT[metric][2]}f} {UNIT[metric][1]}"
 
     own = {k: {"lift_peak_obj_dz": "lift", "approach_lateral_dev_m": "side", "cmd_joint_step_mean": "step"}.get(
         m.metric, "dist") for k, m in MODIFIERS.items()}
@@ -119,17 +156,33 @@ def main(sweep_dir: tyro.conf.Positional[Path]) -> None:
         agg[r["modifier"]][level].append(r)
 
     def cell(rs: list[dict], metric: str) -> str:
-        e = [eff(r, metric) for r in rs]
-        e = [x for x in e if math.isfinite(x)]
-        if not e:
+        pairs = [(eff(r, metric), raw(r, metric)) for r in rs]
+        pairs = [(e, x) for e, x in pairs if math.isfinite(e)]
+        if not pairs:
             return "–"
+        e = [p[0] for p in pairs]
         m, se = float(np.mean(e)), float(np.std(e, ddof=1) / math.sqrt(len(e))) if len(e) > 1 else math.nan
-        return f"{m:+.2f}±{se:.2f}"
+        return f"{m:+.2f}±{se:.2f} ({fmt_raw(float(np.mean([p[1] for p in pairs])), metric)})"
 
+    phases_seen = phase_order(r["phase"] for r in rows)
     out = [f"# Open-loop modifier screen: {len(rows)} queries, {len(units)} (state, seed) units", "",
+           f"Loaded: {load_note}." + (f" {phase_note}." if phase_note else ""), "",
            "Each cell: mean ± s.e. over (state, seed) of the paired effect on the modifier's own planned"
-           " metric, in units of seed spread. Own metric: lift → plan_lift, side → plan_side, speed → plan_step,"
-           " neutral → act_dist (any change). |effect| ≳ 1 = as large as a noise change.", ""]
+           " metric, in units of seed spread (pooled RMS over the states of the query's phase, at the paired"
+           " base's strength), then the mean raw effect. Own metric: lift → plan_lift, side → plan_side"
+           " (robot +y, + = left), speed → plan_step, neutral → act_dist (any change)."
+           " |effect| ≳ 1 = as large as a noise change.", "",
+           "## Seed spread (pooled over the states of each phase) and base travel, base plan at strength 5", "",
+           "| phase | states | lift | side | step | dist | base travel, median (range) |",
+           "|---|---|---|---|---|---|---|"]
+    for ph in phases_seen:
+        sp = pooled.get((ph, 5.0))
+        travel = [100 * float(np.linalg.norm(t[-1, :2] - t[0, :2])) for r in rows
+                  if r["name"] == "base/w5" and r["phase"] == ph for t in [arr[f"{r['key']}|tcp"]]]
+        tr = f"{np.median(travel):.1f} cm ({min(travel):.1f}–{max(travel):.1f})" if travel else "–"
+        cells_ = ["–"] * 4 if sp is None else [f"{sp[m] * UNIT[m][0]:.{UNIT[m][2]}f} {UNIT[m][1]}" for m in METRICS]
+        out.append(f"| {ph} | {0 if sp is None else sp['n']} | " + " | ".join(cells_) + f" | {tr} |")
+    out.append("")
     levels_plain = sorted({lv for m in agg for lv in agg[m] if lv.startswith("w")}, key=lambda s: float(s[1:]))
     levels_e4 = sorted({lv for m in agg for lv in agg[m] if lv.startswith("e4v")}, key=lambda s: float(s[3:]))
     levels_both = sorted({lv for m in agg for lv in agg[m] if lv.startswith("e4b")}, key=lambda s: float(s[3:]))
@@ -148,30 +201,25 @@ def main(sweep_dir: tyro.conf.Positional[Path]) -> None:
     for m in sorted(agg):
         out.append(f"| {m} | " + " | ".join(cell(agg[m].get(lv, []), "dist") for lv in
                                           ["w5", "e4v5", "e4v10", "e4v25", "clamp"]) + " |")
-    # By phase (the 4 recorded states per episode: approach, before grasp, carry, before release),
-    # median instead of mean: a few states with very large effects dominate the means above.
-    phase_names = ["approach", "pre-grasp", "carry", "pre-release"]
-    chunks_of = defaultdict(set)
-    for r in rows:
-        chunks_of[r["episode"]].add(r["chunk"])
-    for r in rows:
-        r["phase"] = sorted(chunks_of[r["episode"]]).index(r["chunk"])
+    # By phase (each row's recorded phase), median instead of mean: a few states with very large
+    # effects dominate the means above.
     lv_phase = ["e4v5", "e4v10", "e4v15", "e4v25", "e4b10"]
-    out += ["## By phase: median paired effect on the modifier's own metric (seed-spread units)", "",
+    out += ["", "## By phase: median paired effect on the modifier's own metric (seed-spread units, raw)", "",
             "Rows: modifier × phase. Median over (state, seed) units, so single extreme states don't dominate.", "",
             "| modifier | phase | n | " + " | ".join(lv_phase) + " |", "|---|---|---|" + "---|" * len(lv_phase)]
     for m in sorted(agg):
         if m.endswith("_alt"):
             continue
         met = own.get(m, "dist")
-        for ph, phn in enumerate(phase_names):
+        for phn in phases_seen:
             cells_ = []
             n = 0
             for lv in lv_phase:
-                e = [eff(r, met) for r in agg[m].get(lv, []) if r["phase"] == ph]
-                e = [x for x in e if math.isfinite(x)]
-                n = max(n, len(e))
-                cells_.append(f"{np.median(e):+.2f}" if e else "–")
+                pairs = [(eff(r, met), raw(r, met)) for r in agg[m].get(lv, []) if r["phase"] == phn]
+                pairs = [p for p in pairs if math.isfinite(p[0])]
+                n = max(n, len(pairs))
+                cells_.append(f"{np.median([p[0] for p in pairs]):+.2f} "
+                              f"({fmt_raw(float(np.median([p[1] for p in pairs])), met)})" if pairs else "–")
             out.append(f"| {m} | {phn} | {n} | " + " | ".join(cells_) + " |")
     out.append("")
     ratios = defaultdict(list)
