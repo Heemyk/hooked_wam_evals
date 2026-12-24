@@ -79,8 +79,14 @@ def main(sweep: Path) -> None:
                 pooled["follow_seed"].append((q["swapQ"] - P, Q - P))
             if "noise" in q:
                 o["noise_shift"].append(float(np.linalg.norm(q["noise"] - P)) / spread)
-            for name in sorted(k for k in q if k.startswith("pr")):  # X12 prompt variants
+            prs = sorted((k for k in q if k.startswith("pr")), key=lambda k: int(k[2:]))
+            for name in prs:  # prompts mode (X12, X10s)
                 o[f"shift_{name}"].append(float(np.linalg.norm(q[name] - P)) / spread)
+            # prompts after the first come in opposite pairs (pr1/pr2, pr3/pr4, ...; X10s): how far
+            # apart the two wordings put the actions
+            for i in range(1, len(prs) - 1, 2):
+                a_, b_ = prs[i], prs[i + 1]
+                o[f"pair_{a_}_{b_}"].append(dist(q[a_], q[b_]) / spread)
             for m in mods:
                 if f"M_{m}" not in q:
                     continue

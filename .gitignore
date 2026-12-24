@@ -190,3 +190,14 @@ smoke_out.log
 .claude/worktrees/
 .claude/settings.local.json
 .sync_info.json
+
+# Local-only and large files: never commit (see .claude/skills/commit/SKILL.md)
+.worktrees/
+.env
+.env.*
+*.sif
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+.DS_Store

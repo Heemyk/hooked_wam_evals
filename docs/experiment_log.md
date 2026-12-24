@@ -546,8 +546,8 @@ Updated 2026-12-24 after E6, X18 and X12 (re-ranked with the research-scientist 
 in `docs/plan_e5_e6.md`. Headline: within a chunk, DreamZero's actions follow its imagined video
 almost exactly (X18), so steering means steering the video. Inversion-based steering is out (E6).
 
-1. **Running / queued:** S0 (CPU), X9r (E5 dataset), RoboLab preview (after the asset refetch),
-   X10 (grasp pose + placement approach), X9r strengths.
+1. **Running / queued:** S0 (CPU), X9r (E5 dataset), X10s (X10's open-loop gate), RoboLab preview
+   (after the asset refetch), X9r strengths (strength 7 only). X10 held.
 2. **Free, next (CPU):** S-B1 (H14): planned-feature spread across video-noise draws at fixed
    states, from the X11 records, plus the inversion diagnostics for H16 (pooled-denominator ratios,
    recovered noise regressed on true noise and x0, the inverse's timesteps). X20 CMI by phase from
@@ -568,9 +568,12 @@ almost exactly (X18), so steering means steering the video. Inversion-based stee
    of the video matter).
 
 **Cut:** null-text optimisation (backprop through the 14B DiT; targets the smaller error term) and
-further inversion variants; the E3 strength-1 arm. **Suggested, not yet done (user's call):** gate
-X10 (~24 GPU-h) behind a ~0.5 GPU-h open-loop prompts-mode screen of the grasp wordings at
-pre-grasp states; drop the strength-1 arm of X9r strengths (~8 GPU-h; strength 1 is a broken policy).
+further inversion variants; the E3 strength-1 arm; the strength-1 arm of X9r strengths (decided
+2026-12-24: strength 1 is a broken policy; saves ~8 GPU-h; resubmitted as job 4856003, 42 episodes).
+**Gated (decided 2026-12-24):** X10 (job 4848163, ~24 GPU-h) is on hold until X10s (job 4855999,
+`sweeps/x10s_grasp_screen.toml`, ~0.55 GPU-h) shows which wording pairs move the planned actions
+apart by >= 0.75 seed spreads and >= 2x the null edit at approach or pre-grasp; X10 then runs only
+those pairs (plus none/neutral).
 
 **Done:** X4c, X4r, X5 (E1), X6 (screen), X8 (E4), X11 (E6/B1: H8 holds, H7 refuted), X12
 (language moves actions 1-3 seed spreads, null edit 0.3), X18 (actions follow the video: H13
