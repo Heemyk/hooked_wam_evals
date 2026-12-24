@@ -103,9 +103,47 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
 
 ## Runs
 
+### X10: grasp-pose modifiers (2026-12-24) — queued (job 4847363)
+- **Why:** approach-side wording barely moved behaviour (X6, X8). Observed in the videos (and
+  confirmed by the new grasp metrics on validation episodes): the arm always ends in a near-
+  vertical grasp (4-12 deg tilt) with the fingers closing along the robot's left-right axis, which
+  locks the final approach. So name the grasp itself.
+- **Prompts:** grasping it from the side / from the top; from its left / right side (+ paraphrases
+  "picking it up by the left / right face"); gripping it by its front-and-back / left-and-right faces.
+- **Metrics (new, features.py):** `grasp_tilt_deg`, `grasp_from_left`, `grasp_from_front`,
+  `grasp_fingers_along_x` (1 = front/back faces), `grasp_finger_vs_object_yaw_rad`.
+- **Design:** randomised layouts 1-4, 2 seeds, none + neutral at every (scene, layout, seed):
+  240 episodes, ~48 GPU-h.
+- **Hypothesis H11:** grasp-pose wording moves the grasp pose more than approach-side wording
+  moved the approach path. *Wrong if:* paired effects on grasp_tilt_deg / grasp_from_left /
+  grasp_fingers_along_x are within the neutral control's.
+
+### Randomised layouts (2026-12-24)
+- `tasks.sample_layout(scene, k)`: layout 0 = authored; k >= 1 = random source and receptacle
+  positions in the reachable, visible box (x 0.33-0.58 m, y +-0.25 m), random source yaw, receptacle
+  yaw (mug any, bin +-0.5 rad, bowl n/a), minimum separation per scene. Odd layouts put the source
+  LEFT of the receptacle, even ones right (the authored scenes all have it on the right).
+- Applied by a reset event (droid_environment.reset_scene_with_layout); the success check rotates
+  into the receptacle's frame. meta.json records the layout; features add start positions and
+  `source_left_of_target`. Sweeps take `layouts = N` or a list; cells pair on (scene, layout, seed)
+  and a sweep with layouts must contain the baseline condition.
+- **Checked:** preview job 4845063 rendered layouts 0-16 per scene: all objects settled where
+  placed (moved < 0.1 mm, no tilt), all visible in at least one exterior camera (scene 2: the arm
+  hides objects near its base from camera 1 in some layouts, as in the authored scene).
+- **Metric comparability:** lift is relative to the object's height at grasp; approach deviation is
+  relative to the straight line to the object; placement offset is relative to the receptacle; all
+  comparisons are paired within (scene, layout, seed), so absolute-position metrics are fine too.
+
+### X9 (fixed layout) — stopped at 32/480 (2026-12-24)
+- Cancelled in favour of X9r (same prompts on randomised layouts). The 32 finished episodes are kept.
+
+### X9r: E5a stage 1 on randomised layouts (2026-12-24) — running (jobs 4846378, 4846396)
+- 16 prompts × 3 scenes × 8 layouts × 2 seeds = 768 episodes at strength 5; strength transfer:
+  6 prompts at 1 and 7 (+ none at 5) on layouts 1-4, seed 0 = 156. Activations every 3rd chunk.
+
 ### X11: E6 flow reversal + B1 noise split (2026-12-24) — queued
 - **Questions:** H7 and H8. What runs: `sweeps/e6_inversion.toml` (`scripts/invert_chunks.py`),
-  job 4838710 (4 tasks), only after the control regression check 4838704 passes. 48 (state, seed)
+  job 4838710 failed (stored video latents were in the scheduler's (B,F,C,H,W) layout, injection expects (B,C,F,H,W); fixed in the server), rerun as 4846854. The regression check 4838704 passed (5/5 bit-exact). Production and 16-step Euler sampling both ran on GPU (9 and 17 passes). 48 (state, seed)
   units at the X6 states; strengths 5 and 1; Euler with 16 and 32 steps; production regenerate;
   B1 with 3 video-only and 3 action-only noise draws. Analysis: `scripts/analyze_inversion.py`.
 - **Method notes (from FRS and DSRL):** FRS uses plain Euler reversal (10 steps on pi0.5) and

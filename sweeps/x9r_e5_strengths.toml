@@ -1,0 +1,67 @@
+# X9r / E5a stage 1 on randomised layouts (docs/plan_e5_e6.md, tasks.sample_layout).
+# Every prompt runs at every (scene, layout, seed), including the no-modifier baseline and the two
+# neutral controls, so every comparison is paired within one start placement. Odd layouts put the
+# object left of the receptacle, even ones right. Modifier in the prompt from step 0. Activations
+# on every 3rd chunk.
+# Strength transfer (train probes at 5, test at 1 and 7), on layouts 1-4, seed 0: the same
+# placements and seed as x9r-e5-prompts, which holds the strength-5 runs. Run with --array=0-3.
+name = "x9r-e5-strengths"
+description = "E5 strength transfer: 6 prompts at strengths 1 and 7 (+ none at 5), layouts 1-4, seed 0"
+scenes = [1, 2, 3]
+layouts = [1, 2, 3, 4]
+seeds = [0]
+max_steps = 450
+record_every = 3
+
+[[conditions]]
+modifier = "none"
+cfg_scale = 1.0
+
+[[conditions]]
+modifier = "neutral"
+cfg_scale = 1.0
+
+[[conditions]]
+modifier = "lift_high"
+cfg_scale = 1.0
+
+[[conditions]]
+modifier = "keep_low"
+cfg_scale = 1.0
+
+[[conditions]]
+modifier = "place_left"
+cfg_scale = 1.0
+
+[[conditions]]
+modifier = "place_right"
+cfg_scale = 1.0
+
+[[conditions]]
+modifier = "none"
+cfg_scale = 7.0
+
+[[conditions]]
+modifier = "neutral"
+cfg_scale = 7.0
+
+[[conditions]]
+modifier = "lift_high"
+cfg_scale = 7.0
+
+[[conditions]]
+modifier = "keep_low"
+cfg_scale = 7.0
+
+[[conditions]]
+modifier = "place_left"
+cfg_scale = 7.0
+
+[[conditions]]
+modifier = "place_right"
+cfg_scale = 7.0
+
+[[conditions]]
+modifier = "none"
+cfg_scale = 5.0
+

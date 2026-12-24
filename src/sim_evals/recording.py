@@ -59,6 +59,7 @@ class EpisodeMeta:
     variant: dict  # policy settings for this episode (ChunkedPolicy.variant_info), {} if none
     # first step of the first placement that held HOLD_STEPS (1 s) on the pre-action state; -1 = never
     first_success_step: int
+    layout: dict | None = None  # tasks.Layout fields; None = the authored placement
 
 
 def _jsonable(x: Any) -> Any:

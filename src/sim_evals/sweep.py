@@ -20,11 +20,15 @@ or an explicit list of conditions (fields of Condition; omitted ones take their 
     mod_w = 10.0                  # E4: modifier-only guidance weight
     mod_target = "both"
 
-Every (scene, seed, condition) is one cell = one episode, recorded to
+Optionally ``layouts = 8`` (layouts 1..8, or a list; 0 = the authored scene, the default):
+randomised start placements of the source and receptacle (tasks.sample_layout). Every
+condition runs at every (scene, layout, seed), so comparisons are paired within a layout.
+
+Every (scene, layout, seed, condition) is one cell = one episode, recorded to
 <sweep dir>/cells/<cell key>/. A cell is done when its meta.json exists (episodes are written
 to a temporary directory and renamed when finished), so workers can be killed and rerun.
 
-Sharding: the unit is a pair group, all conditions of one (scene, seed). Groups are ordered
+Sharding: the unit is a pair group, all conditions of one (scene, layout, seed). Groups are ordered
 seed-major and dealt round-robin to tasks, so the conditions being compared always run in the
 same process on the same GPU, and a failed task loses whole groups, never one condition. A
 worker runs one Isaac process per scene in its share (Isaac Lab can't rebuild a different
@@ -87,13 +91,15 @@ class Cell:
     scene: SceneId
     seed: int
     condition: Condition
+    layout: int = 0  # 0 = authored placement
 
     @property
     def key(self) -> str:
-        return f"s{self.scene}-{self.condition.key}-seed{self.seed:03d}"
+        lay = f"-L{self.layout:02d}" if self.layout else ""
+        return f"s{self.scene}{lay}-{self.condition.key}-seed{self.seed:03d}"
 
     def sort_key(self) -> tuple:
-        return (self.scene, self.seed, self.condition.key)
+        return (self.scene, self.layout, self.seed, self.condition.key)
 
 
 @dataclass(frozen=True)
@@ -108,6 +114,7 @@ class SweepSpec:
     stop_after_success_steps: int = -1  # full episodes by default (behaviour after success is data too)
     video_scale: float = 0.5
     record_every: int = 1  # server records activations on every k-th chunk (~11 MB per recorded chunk)
+    layouts: tuple[int, ...] = (0,)
     description: str = ""
 
     def __post_init__(self) -> None:
@@ -117,6 +124,11 @@ class SweepSpec:
         keys = [c.key for c in self.conditions]
         if len(set(keys)) != len(keys):
             raise ValueError(f"sweep {self.name}: duplicate conditions {sorted(keys)}")
+        if not self.layouts or len(set(self.layouts)) != len(self.layouts) or min(self.layouts) < 0:
+            raise ValueError(f"sweep {self.name}: bad layouts {self.layouts}")
+        if self.layouts != (0,) and not any(c.is_reference for c in self.conditions):
+            raise ValueError(f"sweep {self.name}: randomised layouts need the reference condition "
+                             "(no modifier, strength 5) at every layout for paired comparisons")
 
     @classmethod
     def load(cls, path: Path) -> SweepSpec:
@@ -124,6 +136,9 @@ class SweepSpec:
         seeds = raw.pop("seeds", 10)
         raw["seeds"] = tuple(range(seeds)) if isinstance(seeds, int) else tuple(seeds)
         raw["scenes"] = tuple(raw.get("scenes", ()))
+        lay = raw.pop("layouts", None)
+        if lay is not None:
+            raw["layouts"] = tuple(range(1, lay + 1)) if isinstance(lay, int) else tuple(lay)
         conds = [Condition(**c) for c in raw.pop("conditions", [])]
         mods, scales = raw.pop("modifiers", None), raw.pop("cfg_scales", None)
         if mods is not None or scales is not None:  # grid form
@@ -135,8 +150,8 @@ class SweepSpec:
         return cls(**raw)
 
     def cells(self) -> list[Cell]:
-        return sorted((Cell(sc, sd, c) for sc in self.scenes for sd in self.seeds for c in self.conditions),
-                      key=Cell.sort_key)
+        return sorted((Cell(sc, sd, c, lay) for sc in self.scenes for lay in self.layouts
+                       for sd in self.seeds for c in self.conditions), key=Cell.sort_key)
 
     def to_json(self) -> dict:
         return dataclasses.asdict(self)
@@ -146,9 +161,9 @@ def shard(spec: SweepSpec, n_tasks: int, task: int) -> list[Cell]:
     """Cells of array task `task` (0-based) out of n_tasks, in (scene, seed, ...) order."""
     if not 0 <= task < n_tasks:
         raise ValueError(f"task {task} not in [0, {n_tasks})")
-    groups = sorted({(c.seed, c.scene) for c in spec.cells()})
+    groups = sorted({(c.seed, c.layout, c.scene) for c in spec.cells()})
     mine = set(groups[task::n_tasks])
-    return [c for c in spec.cells() if (c.seed, c.scene) in mine]
+    return [c for c in spec.cells() if (c.seed, c.layout, c.scene) in mine]
 
 
 def cell_dir(sweep_dir: Path, cell: Cell) -> Path:

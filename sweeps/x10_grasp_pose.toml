@@ -1,0 +1,43 @@
+# X10: grasp-pose modifiers (2026-12-24). Approach-side wording barely moved behaviour because
+# the arm always ends in a near-vertical grasp (validation: 4-12 deg tilt), which locks the final
+# approach. These prompts name the grasp itself: side vs top (grasp_tilt_deg), from the left vs
+# right side (grasp_from_left), and which faces the fingers close on (grasp_fingers_along_x).
+# Randomised layouts 1-4 (the same placements as x9r), 2 seeds, baseline + neutral at every one.
+# Run with --array=0-7.
+name = "x10-grasp-pose"
+description = "Grasp-pose modifiers on randomised layouts: side/top, left/right side, finger faces"
+scenes = [1, 2, 3]
+layouts = [1, 2, 3, 4]
+seeds = 2
+max_steps = 450
+
+[[conditions]]
+modifier = "none"
+
+[[conditions]]
+modifier = "neutral"
+
+[[conditions]]
+modifier = "grasp_top"
+
+[[conditions]]
+modifier = "grasp_side"
+
+[[conditions]]
+modifier = "grasp_left"
+
+[[conditions]]
+modifier = "grasp_right"
+
+[[conditions]]
+modifier = "grasp_left_alt"
+
+[[conditions]]
+modifier = "grasp_right_alt"
+
+[[conditions]]
+modifier = "grasp_frontback"
+
+[[conditions]]
+modifier = "grasp_leftright"
+

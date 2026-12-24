@@ -2,6 +2,7 @@
 # Feasibility: driver, Vulkan inside sim.sif, then the 30-step Isaac smoke test on 1 RTX PRO 6000.
 # SCENES=1:2:3 runs the smoke test per scene (default 1); it prints object AABBs too.
 # PROBE=render runs scripts/render_determinism.py instead (same pixels on repeated resets?).
+# PROBE=layouts LAYOUTS=0:1:...:16 runs scripts/preview_layouts.py (contact sheets in $SCR/layouts).
 #SBATCH --job-name=se-probe
 #SBATCH --partition=kempner_rtx
 #SBATCH --gres=gpu:1
@@ -20,8 +21,10 @@ mkdir -p "$SCR/smoke"
 for sc in ${SCENES//:/ }; do
   LOG="$SCR/smoke/probe-$SLURM_JOB_ID-s$sc.log"
   if [ "${PROBE:-smoke}" = render ]; then ARGS=(scripts/render_determinism.py --scene "$sc")
+  elif [ "${PROBE:-smoke}" = layouts ]; then
+    ARGS=(scripts/preview_layouts.py --scene "$sc" --layouts ${LAYOUTS//:/ } --out-dir "$SCR/layouts")
   else ARGS=(scripts/sim_smoke.py --scene "$sc" --out-dir "$SCR/smoke/s$sc"); fi
   timeout 900 apptainer exec --nv "$IMAGES/sim.sif" "$UV_PROJECT_ENVIRONMENT/bin/python" "${ARGS[@]}" > "$LOG" 2>&1
   echo "smoke scene $sc exit $?"
-  grep -E "^SMOKE|^RENDER|Error|error:|Traceback" "$LOG" | head -40
+  grep -E "^SMOKE|^RENDER|^LAYOUT|Error|error:|Traceback" "$LOG" | head -60
 done

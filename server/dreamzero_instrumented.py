@@ -262,7 +262,13 @@ class SchedulerProxy:
             ds = self.sigmas[step_index + 1] - self.sigmas[step_index]
             out = (sample.float() + ds * model_output.float()).to(sample.dtype)
         if step_index == len(self.timesteps) - 1:
-            self._inst.final["action" if out.dim() == 3 else "video"] = out.detach().clone()
+            # The scheduler sees video as (B, F, C, H, W) (the sampler transposes the generated
+            # noise); store it in generate_noise's (B, C, F, H, W) so it can be injected as noise
+            # and compared with the recorded noise_video directly.
+            if out.dim() == 3:
+                self._inst.final["action"] = out.detach().clone()
+            else:
+                self._inst.final["video"] = out.detach().transpose(1, 2).contiguous().clone()
         return (out,)
 
 

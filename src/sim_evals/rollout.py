@@ -8,6 +8,7 @@ Isaac-dependent lives here behind ordinary top-level imports.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import time
 from dataclasses import dataclass
@@ -24,7 +25,7 @@ from sim_evals.policies.base import ChunkedPolicy, sim_obs_to_numpy
 from sim_evals.recording import EpisodeMeta, EpisodeRecorder, write_json
 from sim_evals.rollout_spec import RolloutSpec
 from sim_evals.sim_state import StateNames, capture_state, state_names
-from sim_evals.tasks import HOLD_STEPS, SCENES, InstructionSchedule, SceneId, find_object, placement_check
+from sim_evals.tasks import HOLD_STEPS, SCENES, InstructionSchedule, Layout, SceneId, find_object, placement_check
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +52,20 @@ class EpisodeConfig:
     max_steps: int
     stop_after_success_steps: int  # negative = always run to max_steps
     video_scale: float
+    layout: Layout | None = None  # None = the authored placement (tasks.sample_layout)
+
+
+def set_layout(env: gym.Env, names: StateNames, scene: SceneId, layout: Layout | None) -> None:
+    """Tell the reset event where to put the objects (applied at the next env.reset())."""
+    if layout is None:
+        env.unwrapped.sim_evals_layout = None
+        return
+    spec = SCENES[scene]
+    objs = names["object_names"]
+    env.unwrapped.sim_evals_layout = {
+        objs[find_object(objs, spec.source)]: (*layout.source_xy, layout.source_yaw),
+        objs[find_object(objs, spec.target)]: (*layout.target_xy, layout.target_yaw),
+    }
 
 
 def run_episode(env: gym.Env, names: StateNames, policy: ChunkedPolicy, cfg: EpisodeConfig, ep_dir: Path,
@@ -62,7 +77,9 @@ def run_episode(env: gym.Env, names: StateNames, policy: ChunkedPolicy, cfg: Epi
         raise ValueError(f"max_steps={cfg.max_steps} must be in [1, {env_limit}] (the env's time limit)")
     torch.manual_seed(cfg.seed)  # sim-side randomness (gripper observation noise)
     np.random.seed(cfg.seed)
+    set_layout(env, names, cfg.scene, cfg.layout)
     obs, _ = env.reset()
+    tyaw = cfg.layout.target_yaw if cfg.layout else 0.0
     policy.reset(episode_seed=cfg.seed, variant=cfg.variant, base_instruction=scene.instruction)
     finger_i = find_object(names["joint_names"], "finger_joint")
     rec = EpisodeRecorder(ep_dir, cfg.video_scale)
@@ -78,7 +95,7 @@ def run_episode(env: gym.Env, names: StateNames, policy: ChunkedPolicy, cfg: Epi
             t0s = time.perf_counter()
             state = capture_state(env)  # state *before* executing the action
             placed = placement_check(scene, names["object_names"], state["object_pos"],
-                                     float(state["joint_pos"][finger_i])).success
+                                     float(state["joint_pos"][finger_i]), tyaw).success
             held = held + 1 if placed else 0
             if first_success < 0 and held >= HOLD_STEPS:
                 first_success = n_steps - HOLD_STEPS + 1  # the placement started here and held 1 s
@@ -100,12 +117,13 @@ def run_episode(env: gym.Env, names: StateNames, policy: ChunkedPolicy, cfg: Epi
         # Isaac Lab auto-resets on term/trunc, so only re-read state if the episode didn't end.
         final = state if done else capture_state(env)
     success = placement_check(scene, names["object_names"], final["object_pos"],
-                              float(final["joint_pos"][finger_i]))
+                              float(final["joint_pos"][finger_i]), tyaw)
     meta = EpisodeMeta(
         episode=episode_index, seed=cfg.seed, scene=cfg.scene, names=names, schedule=cfg.schedule.segments,
         modifier=cfg.modifier, modifier_from_step=cfg.modifier_from_step, session_id=policy.session_id,
         n_steps=n_steps, wall_time_s=time.time() - t0, success=success,
         variant=policy.variant_info(cfg.variant), first_success_step=first_success,
+        layout=dataclasses.asdict(cfg.layout) if cfg.layout else None,
     )
     rec.finalize(meta)
     phases = {k[2:]: float(np.sum(v)) for k, v in rec.steps.items() if k.startswith("t_")}

@@ -255,10 +255,39 @@ class ObservationCfg:
     policy: PolicyCfg = PolicyCfg()
 
 
+def _quat_mul_xyzw(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+    ax, ay, az, aw = a.unbind(-1)
+    bx, by, bz, bw = b.unbind(-1)
+    return torch.stack([aw * bx + ax * bw + ay * bz - az * by,
+                        aw * by - ax * bz + ay * bw + az * bx,
+                        aw * bz + ax * by - ay * bx + az * bw,
+                        aw * bw - ax * bx - ay * by - az * bz], -1)
+
+
+def reset_scene_with_layout(env: ManagerBasedRLEnv, env_ids: torch.Tensor | slice):
+    """reset_scene_to_default, then move objects to the poses in ``env.sim_evals_layout``
+    ({object name: (x, y, yaw)} in the env frame; yaw about world z on top of the authored
+    orientation; height kept from the authored pose). No attribute or None = authored scene."""
+    mdp.reset_scene_to_default(env, env_ids)
+    layout = getattr(env, "sim_evals_layout", None)
+    if not layout:
+        return
+    for name, (x, y, yaw) in layout.items():
+        obj = env.scene[name]
+        pose = obj.data.default_root_pose.torch[env_ids].clone()
+        pose[:, 0] = x
+        pose[:, 1] = y
+        pose[:, :3] += env.scene.env_origins[env_ids]
+        rz = torch.tensor([0.0, 0.0, float(np.sin(yaw / 2)), float(np.cos(yaw / 2))],
+                          device=pose.device, dtype=pose.dtype).expand(pose.shape[0], 4)
+        pose[:, 3:7] = _quat_mul_xyzw(rz, pose[:, 3:7])
+        obj.write_root_pose_to_sim_index(root_pose=pose, env_ids=env_ids)
+
+
 @configclass
 class EventCfg:
     """Configuration for events."""
-    reset_all = EventTerm(func=mdp.reset_scene_to_default, mode="reset")
+    reset_all = EventTerm(func=reset_scene_with_layout, mode="reset")
 
 @configclass
 class CommandsCfg:

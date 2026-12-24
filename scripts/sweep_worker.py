@@ -31,7 +31,7 @@ from sim_evals.features import write_features
 from sim_evals.policies.dreamzero import DreamZeroClient, DZSettings, NoiseMode
 from sim_evals.recording import git_info, write_json
 from sim_evals.sweep import NO_MODIFIER, SweepSpec, cell_dir, is_done, shard, write_spec
-from sim_evals.tasks import SCENES, InstructionSchedule
+from sim_evals.tasks import SCENES, InstructionSchedule, sample_layout
 
 REPO = Path(__file__).resolve().parents[1]
 log = logging.getLogger("sweep_worker")
@@ -110,7 +110,8 @@ def run_scene(cfg: Config, spec: SweepSpec, todo: list) -> None:
                                                        spec.modifier_template),
                     modifier=modifier, modifier_from_step=spec.modifier_from_step, seed=cell.seed,
                     variant=conds.index(cell.condition), max_steps=spec.max_steps,
-                    stop_after_success_steps=spec.stop_after_success_steps, video_scale=spec.video_scale)
+                    stop_after_success_steps=spec.stop_after_success_steps, video_scale=spec.video_scale,
+                    layout=sample_layout(scene, cell.layout))
                 final = cell_dir(cfg.sweep_dir, cell)
                 tmp = final.with_name(f"{final.name}.partial-{job}")
                 shutil.rmtree(tmp, ignore_errors=True)

@@ -49,6 +49,17 @@ ELBOW_BODY_KEYS = ("panda_link4",)
 TCP_OFFSET_X = 0.15
 
 
+def _y_axis(q_wxyz: np.ndarray) -> np.ndarray:
+    """Second column of the rotation matrix of each wxyz quaternion."""
+    w, x, y, z = np.moveaxis(q_wxyz, -1, 0)
+    return np.stack([2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x)], axis=-1)
+
+
+def _yaw(q_wxyz: np.ndarray) -> np.ndarray:
+    w, x, y, z = np.moveaxis(q_wxyz, -1, 0)
+    return np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+
+
 def _x_axis(q_wxyz: np.ndarray) -> np.ndarray:
     """First column of the rotation matrix of each wxyz quaternion, (..., 4) -> (..., 3)."""
     w, x, y, z = np.moveaxis(q_wxyz, -1, 0)
@@ -132,7 +143,8 @@ def episode_features(ep_dir: Path, segment_start: int = 0) -> Features:
         "ee_body": names["body_names"][ee_i],
         "segment_start": int(st),
         "n_steps": int(len(ee)),
-        **score_trajectory(spec, onames, s["object_pos"], s["joint_pos"][:, fin_i]),
+        **score_trajectory(spec, onames, s["object_pos"], s["joint_pos"][:, fin_i],
+                           (meta.get("layout") or {}).get("target_yaw", 0.0)),
         "cmd_joint_step_mean": float(np.linalg.norm(np.diff(act[:, :7], axis=0), axis=-1).mean()),
         "ee_speed_mean": float(speed.mean()) if len(speed) else NAN,
         "ee_speed_p95": float(np.percentile(speed, 95)) if len(speed) else NAN,
@@ -150,6 +162,10 @@ def episode_features(ep_dir: Path, segment_start: int = 0) -> Features:
     # Final object position relative to the target centre (robot base frame: +x forward, +y left)
     f["place_offset_x_m"] = float(src[-1, 0] - obj[-1, ti, 0])
     f["place_offset_y_m"] = float(src[-1, 1] - obj[-1, ti, 1])
+    # Start geometry (differs between layouts; analyses pair on the layout, see results.py)
+    f["start_source_x_m"], f["start_source_y_m"] = float(src[0, 0]), float(src[0, 1])
+    f["start_target_x_m"], f["start_target_y_m"] = float(obj[0, ti, 0]), float(obj[0, ti, 1])
+    f["source_left_of_target"] = bool(src[0, 1] > obj[0, ti, 1])
 
     g, r, attempts = carry_phase(act[:, -1], src[:, 2])
     f["grasp_attempts"] = attempts
@@ -165,6 +181,24 @@ def episode_features(ep_dir: Path, segment_start: int = 0) -> Features:
         f["lift_peak_ee_dz"] = float(ee[seg, 2].max() - ee[g, 2])
     else:
         f["lift_peak_obj_dz"] = f["lift_mean_obj_dz"] = f["lift_peak_ee_dz"] = NAN
+
+    # Grasp pose at the carry grasp. The gripper base's +x axis points from the gripper towards
+    # the fingertips (the approach direction); its +y axis is the finger-closing axis.
+    if g is not None:
+        q = s["body_quat"][st + g, ee_i]
+        ax, fy = _x_axis(q), _y_axis(q)
+        f["grasp_tilt_deg"] = float(np.degrees(np.arccos(np.clip(-ax[2], -1, 1))))
+        f["grasp_from_left"] = float(-ax[1])  # pointing towards -y = coming in from the robot's left
+        f["grasp_from_front"] = float(ax[0])  # pointing away from the robot = reaching over from its side
+        fyaw = float(np.arctan2(fy[1], fy[0]))
+        f["grasp_finger_yaw_rad"] = fyaw  # robot frame; mod pi (the two fingers are symmetric)
+        f["grasp_fingers_along_x"] = float(abs(np.cos(fyaw)))  # 1 = front/back faces, 0 = left/right
+        oyaw = float(_yaw(s["object_quat"][st + g, si]))
+        f["grasp_finger_vs_object_yaw_rad"] = float((fyaw - oyaw + np.pi / 2) % np.pi - np.pi / 2)
+    else:
+        for k in ("grasp_tilt_deg", "grasp_from_left", "grasp_from_front", "grasp_finger_yaw_rad", "grasp_fingers_along_x",
+                  "grasp_finger_vs_object_yaw_rad"):
+            f[k] = NAN
 
     # Approach side: deviation from the straight line start -> object, left of travel = +
     t_end = g if g is not None else len(tcp) - 1

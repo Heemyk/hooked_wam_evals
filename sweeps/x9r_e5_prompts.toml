@@ -1,0 +1,78 @@
+# X9r / E5a stage 1 on randomised layouts (docs/plan_e5_e6.md, tasks.sample_layout).
+# Every prompt runs at every (scene, layout, seed), including the no-modifier baseline and the two
+# neutral controls, so every comparison is paired within one start placement. Odd layouts put the
+# object left of the receptacle, even ones right. Modifier in the prompt from step 0. Activations
+# on every 3rd chunk.
+# Run with --array=0-7.
+name = "x9r-e5-prompts"
+description = "E5 prompt contrast at strength 5 on 8 random layouts x 2 seeds per scene: 16 prompts"
+scenes = [1, 2, 3]
+layouts = 8
+seeds = 2
+max_steps = 450
+record_every = 3
+
+[[conditions]]
+modifier = "none"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "neutral"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "neutral2"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "lift_high"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "lift_high_alt"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "keep_low"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "keep_low_alt"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "from_left"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "from_left_alt"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "from_right"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "from_right_alt"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "slower"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "faster"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "gently"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "place_left"
+cfg_scale = 5.0
+
+[[conditions]]
+modifier = "place_right"
+cfg_scale = 5.0
+

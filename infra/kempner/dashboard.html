@@ -95,7 +95,7 @@
       <input type="range" id="pseek" min="0" max="1000" value="0" style="flex:1">
       <span class="sub" id="ptime"></span></div>
     <div class="vids" id="pvids"></div>
-    <div class="sub" style="margin-top:14px">Same scene and seed under every condition (paired: same sim seed and policy noise), exterior camera 1</div>
+    <div class="sub" style="margin-top:14px">Same scene, layout and seed under every condition (paired: same sim seed and policy noise), exterior camera 1</div>
     <div class="pair" id="ppair"></div>
   </section>
   <section class="span8"><h2>Recent jobs (3 days) · click a row for its log</h2><div id="hist"></div></section>
@@ -239,7 +239,7 @@ function renderEpisodes() {
                                (!fo || String(+!!c.success) === fo));
   rows.sort((a, b) => (a[sortKey] > b[sortKey] ? 1 : a[sortKey] < b[sortKey] ? -1 : 0) * sortDir);
   $("ecount").textContent = `${rows.length} episodes`;
-  const cols = [["key", "episode", r => esc(r.key)], ["scene", "scene", r => r.scene], ["seed", "seed", r => r.seed],
+  const cols = [["key", "episode", r => esc(r.key)], ["scene", "scene", r => r.scene], ["layout", "layout", r => r.layout ?? 0], ["seed", "seed", r => r.seed],
     ["condition", "condition", r => esc(r.condition)],
     ["success", "success", r => r.success ? `<span class="ok">yes</span>${r.success_strict ? "" : " <span class='sub'>(not strict)</span>"}` : `<span class="no">no</span>`],
     ...METRICS.map(([k, label, d]) => [k, label, r => num(r[k], d)])];
@@ -259,7 +259,7 @@ function openCell(key) {
   $("pkv").innerHTML = kv.map(([k, v]) => `<span>${esc(k)}</span><span>${esc(v)}</span>`).join("");
   $("pvids").innerHTML = ["cam_ext1.mp4", "cam_ext2.mp4", "cam_wrist.mp4"].map(cam =>
     `<video muted playsinline preload="auto" src="${vsrc(cur.key, cam)}"></video>`).join("");
-  const peers = cells.filter(c => c.scene === cur.scene && c.seed === cur.seed)
+  const peers = cells.filter(c => c.scene === cur.scene && (c.layout ?? 0) === (cur.layout ?? 0) && c.seed === cur.seed)
                      .sort((a, b) => a.condition.localeCompare(b.condition));
   $("ppair").innerHTML = peers.map(c => `<div class="${c.key === cur.key ? "cur" : ""}">
     <div class="lab">${esc(c.condition)} · ${c.success ? "success" : "fail"}</div>

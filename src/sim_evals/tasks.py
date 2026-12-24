@@ -46,6 +46,67 @@ SCENES: dict[SceneId, SceneSpec] = {
 }
 
 
+# --- Randomised layouts --------------------------------------------------------------------
+# Layout 0 is the authored scene. Layout k >= 1 places the source and the receptacle at random
+# (seeded by scene and k, so every condition and seed of a layout sees the same placement).
+# Positions are in the env frame = robot base frame (+x forward, +y the robot's left); the robot
+# reaches this box comfortably and both exterior cameras see it. Odd layouts put the source to the
+# LEFT of the receptacle, even ones to the right, so the two sides are balanced (the authored
+# scenes all have the source on the right). Yaw is a rotation about world z applied on top of the
+# authored orientation.
+
+
+@dataclass(frozen=True)
+class LayoutRule:
+    source_box: tuple[tuple[float, float], tuple[float, float]]  # ((x_lo, x_hi), (y_lo, y_hi))
+    target_box: tuple[tuple[float, float], tuple[float, float]]
+    min_sep: float  # centre-to-centre distance (m): no overlap even at the worst yaw
+    max_sep: float
+    target_yaw: float  # receptacle yaw is drawn from [-target_yaw, target_yaw] (rad)
+
+
+WORKSPACE = ((0.33, 0.58), (-0.25, 0.25))
+LAYOUT_RULES: dict[SceneId, LayoutRule] = {
+    1: LayoutRule(WORKSPACE, WORKSPACE, 0.17, 0.42, 0.0),  # bowl: round
+    2: LayoutRule(WORKSPACE, WORKSPACE, 0.14, 0.40, np.pi),  # mug: handle points anywhere
+    3: LayoutRule(WORKSPACE, ((0.42, 0.55), (-0.20, 0.20)), 0.28, 0.45, 0.5),  # bin: big, so near centre
+}
+
+
+@dataclass(frozen=True)
+class Layout:
+    """Where the source and the receptacle start. Stored in meta.json as ``layout``."""
+
+    index: int
+    source_xy: tuple[float, float]
+    source_yaw: float  # added to the authored yaw (rad)
+    target_xy: tuple[float, float]
+    target_yaw: float
+
+    @property
+    def source_left_of_target(self) -> bool:
+        return self.source_xy[1] > self.target_xy[1]
+
+
+def sample_layout(scene: SceneId, index: int) -> Layout | None:
+    """The layout's placement; None for index 0 (the authored scene)."""
+    if index == 0:
+        return None
+    rule = LAYOUT_RULES[scene]
+    rng = np.random.default_rng([scene, index, 20261224])
+    want_left = index % 2 == 1
+    for _ in range(10_000):
+        s = np.array([rng.uniform(*rule.source_box[0]), rng.uniform(*rule.source_box[1])])
+        t = np.array([rng.uniform(*rule.target_box[0]), rng.uniform(*rule.target_box[1])])
+        d = float(np.linalg.norm(s - t))
+        if rule.min_sep <= d <= rule.max_sep and (s[1] > t[1]) == want_left:
+            return Layout(index, (round(float(s[0]), 4), round(float(s[1]), 4)),
+                          round(float(rng.uniform(-np.pi, np.pi)), 4),
+                          (round(float(t[0]), 4), round(float(t[1]), 4)),
+                          round(float(rng.uniform(-rule.target_yaw, rule.target_yaw)), 4))
+    raise RuntimeError(f"no layout found for scene {scene} index {index}")
+
+
 @dataclass(frozen=True)
 class Modifier:
     """A manner modifier: the words appended to the instruction, its opposite (for sign tests:
@@ -76,6 +137,20 @@ MODIFIERS: dict[str, Modifier] = {
     "faster": Modifier("quickly", "slower", "cmd_joint_step_mean"),
     "neutral": Modifier("now", None, ""),
     "neutral2": Modifier("please", None, ""),
+    # Grasp-pose edits (2026-12-24): the arm always ends in a top-down grasp, which locks the
+    # final approach, so approach-side wording barely shows. These name the grasp itself.
+    # Metrics: grasp_tilt_deg (0 = straight down, 90 = horizontal) and grasp_from_left (+ = the
+    # gripper comes in from the robot's left).
+    "grasp_side": Modifier("grasping it from the side", "grasp_top", "grasp_tilt_deg"),
+    "grasp_top": Modifier("grasping it from the top", "grasp_side", "grasp_tilt_deg"),
+    "grasp_left": Modifier("grasping it from its left side", "grasp_right", "grasp_from_left"),
+    "grasp_right": Modifier("grasping it from its right side", "grasp_left", "grasp_from_left"),
+    "grasp_left_alt": Modifier("picking it up by the left face", "grasp_right_alt", "grasp_from_left"),
+    "grasp_right_alt": Modifier("picking it up by the right face", "grasp_left_alt", "grasp_from_left"),
+    # Which faces the fingers close on. Baseline grasps already close along the robot's left-right
+    # axis (validation episodes: finger yaw ~ 90 deg), so front/back is the informative edit.
+    "grasp_frontback": Modifier("gripping it by its front and back faces", "grasp_leftright", "grasp_fingers_along_x"),
+    "grasp_leftright": Modifier("gripping it by its left and right faces", "grasp_frontback", "grasp_fingers_along_x"),
     "gently": Modifier("gently", None, "ee_speed_mean"),
     # Where-edits (E5): change the goal location, so realised behaviour should change a lot.
     # "left" is the robot's left (+y in the robot base frame); metric: final object offset from the
@@ -158,11 +233,17 @@ class SuccessCheck:
 
 
 def placement_check(spec: SceneSpec, object_names: list[str], object_pos: np.ndarray,
-                    finger: float) -> SuccessCheck:
-    """`object_pos`: (n_objects, 3) root positions; `finger`: finger_joint angle (rad)."""
+                    finger: float, target_yaw: float = 0.0) -> SuccessCheck:
+    """`object_pos`: (n_objects, 3) root positions; `finger`: finger_joint angle (rad);
+    `target_yaw`: the layout's rotation of the receptacle (the opening's half-extents are
+    measured at the authored orientation, so the offset is rotated back into that frame)."""
     src = object_pos[find_object(object_names, spec.source)]
     tgt = object_pos[find_object(object_names, spec.target)]
-    dx, dy = np.abs(src[:2] - tgt[:2])
+    off = src[:2] - tgt[:2]
+    if target_yaw:
+        c, s = np.cos(target_yaw), np.sin(target_yaw)
+        off = np.array([c * off[0] + s * off[1], -s * off[0] + c * off[1]])
+    dx, dy = np.abs(off)
     in_fp = bool(dx < spec.target_half_xy[0] and dy < spec.target_half_xy[1])
     rim = tgt[2] + spec.target_rim
     bottom = src[2] + spec.source_bottom
@@ -184,10 +265,10 @@ def first_held(flags: np.ndarray, hold: int = HOLD_STEPS) -> int:
 
 
 def score_trajectory(spec: SceneSpec, object_names: list[str], object_pos: np.ndarray,
-                     finger: np.ndarray) -> dict[str, float | int | bool]:
+                     finger: np.ndarray, target_yaw: float = 0.0) -> dict[str, float | int | bool]:
     """Placement outcome of a recorded episode (object_pos (T, n, 3), finger (T,)), so success
     can be recomputed from steps.npz whenever the rule changes."""
-    checks = [placement_check(spec, object_names, p, f) for p, f in zip(object_pos, finger)]
+    checks = [placement_check(spec, object_names, p, f, target_yaw) for p, f in zip(object_pos, finger)]
     last = checks[-1]
     return {
         "success": last.success, "success_strict": last.success_strict,

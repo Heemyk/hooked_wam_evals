@@ -2,7 +2,7 @@
 so the dashboard (plain python3) and scripts/aggregate_sweep.py share it.
 
 A cell directory holds cell.json (scene, seed, condition), meta.json and features.json (written
-by the worker; sim_evals.features). Each condition is compared, paired on (scene, seed), with its
+by the worker; sim_evals.features). Each condition is compared, paired on (scene, layout, seed), with its
 baseline: for a modifier condition, the same settings without the modifier (so "slower, clamped"
 is compared with "none, clamped", and E4's "lift_high, w=10" with plain "none"); for a condition
 without a modifier, the reference (no modifier, strength 5).
@@ -19,7 +19,8 @@ from pathlib import Path
 NO_MODIFIER = "none"
 # Shown in summaries, in this order. Each modifier's own metric is tasks.MODIFIERS[m].metric.
 METRICS = ("time_to_success_s", "grasp_attempts", "lift_peak_obj_dz", "approach_lateral_dev_m", "approach_side_m",
-           "cmd_joint_step_mean", "ee_speed_mean", "jerk_sq_integral", "final_depth_m")
+           "cmd_joint_step_mean", "ee_speed_mean", "jerk_sq_integral", "final_depth_m", "grasp_tilt_deg",
+           "grasp_from_left", "grasp_fingers_along_x", "place_offset_y_m")
 
 
 def condition_of(cell: dict) -> dict:
@@ -60,7 +61,7 @@ def spec_total(sp: dict) -> int:
         per_unit = len(sp["strengths"]) + 1 + len(sp["primary"]) * per_mod + len(sp["alternates"]) * per_alt
         return per_unit * len(sp["episodes"]) * 4 * sp["seeds"]
     n_cond = len(sp["conditions"]) if "conditions" in sp else len(sp["cfg_scales"]) * len(sp["modifiers"])
-    return len(sp["scenes"]) * len(sp["seeds"]) * n_cond
+    return len(sp["scenes"]) * len(sp.get("layouts") or [0]) * len(sp["seeds"]) * n_cond
 
 
 def load_cells(sweep_dir: Path) -> list[dict]:
@@ -76,7 +77,7 @@ def load_cells(sweep_dir: Path) -> list[dict]:
             continue  # still being copied
         c = condition_of(cell)
         rows.append({
-            "key": d.name, "scene": cell["scene"], "seed": cell["seed"], **c, "condition": condition_key(c),
+            "key": d.name, "scene": cell["scene"], "layout": cell.get("layout", 0), "seed": cell["seed"], **c, "condition": condition_key(c),
             "baseline": baseline_key(c), "n_steps": meta.get("n_steps"),
             "wall_time_s": meta.get("wall_time_s"), "instruction": (meta.get("schedule") or [[0, ""]])[-1][1],
             "videos": sorted(p.name for p in d.glob("*.mp4")), **feats,
@@ -108,7 +109,7 @@ def summarise(rows: list[dict]) -> list[dict]:
     by_cond: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
         by_cond[r["condition"]].append(r)
-    index = {(r["scene"], r["seed"], r["condition"]): r for r in rows}
+    index = {(r["scene"], r["layout"], r["seed"], r["condition"]): r for r in rows}
     out = []
     for cond, rs in sorted(by_cond.items()):
         k = sum(bool(r.get("success")) for r in rs)
@@ -122,7 +123,7 @@ def summarise(rows: list[dict]) -> list[dict]:
         for m in METRICS:
             entry = {"mean": _mean([r.get(m) for r in rs])}
             if base != cond:
-                diffs = [r[m] - b[m] for r in rs if (b := index.get((r["scene"], r["seed"], base)))
+                diffs = [r[m] - b[m] for r in rs if (b := index.get((r["scene"], r["layout"], r["seed"], base)))
                          and _finite(r.get(m)) and _finite(b.get(m))]
                 if len(diffs) >= 2:
                     sd = statistics.stdev(diffs)
