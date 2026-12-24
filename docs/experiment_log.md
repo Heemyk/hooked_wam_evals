@@ -64,6 +64,11 @@ the guided velocity and regenerating reproduces its actions within the seed-to-s
 strengths 5 and 1.
 *Wrong if:* the round-trip action error exceeds the seed-to-seed distance. Tested both with a
 clean full-step Euler sampler (best case) and with the production sampler (UniPC + step mask).
+*Result (X11, 2026-12-24): refuted at the production strength, supported at strength 1.* Round trip
+at strength 5 is 0.98-1.0 seed spreads (16 steps; median 0.75-0.78) and worse with 32 steps (1.2-1.7);
+at strength 1 it is 0.45-0.54. The action noise is recovered well (cosine 0.80, norm 0.93 of a
+Gaussian draw); the video noise is not (cosine 0.09 at strength 5, norm 0.33, isotropy 0.68 against
+0.94 for true noise), and the video noise is what drives behaviour (H8).
 
 **H8 (B1: behavioural variance comes mostly through the video noise).** At a fixed state, changing
 only the video noise moves the actions about as much as changing both; changing only the action
@@ -71,6 +76,9 @@ noise moves them much less.
 *Wrong if:* action-noise-only changes are comparable to video-noise-only changes. *Why it
 matters:* DSRL- and FRS-style steering of the action noise alone would then be weak for DreamZero.
 *Prior evidence (LoRN, arXiv 2611.23628, on DreamZero-14B in RoboLab):* supported. Resampling video noise changes actions several times more than resampling action noise, and video-noise RL steering beats DSRL on action noise (+26 vs +7 points across WAMs). B1 here is a replication with behaviour features.
+*Result (X11, 2026-12-24): supported.* Changing only the video noise moves the actions 1.15 seed
+spreads (median 1.04, i.e. as much as a fresh draw of both); changing only the action noise moves
+them 0.23 (median 0.20). Replicates LoRN with behaviour features.
 
 **H9 (DreamZero's actions read the imagined future, mostly before contact).** Swapping the
 imagined video for another rollout's (actions denoised against a clamped donor video) moves the
@@ -188,7 +196,38 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
 - Committed now: X9r prompts 768 ep (~150 GPU-h, the E5 dataset), X10 120 (~24), X9r strengths 78
   (~16), E6 + X18 (~5), RoboLab preview (<1). Free CPU work runs alongside: S0, separability.
 
-### X11: E6 flow reversal + B1 noise split (2026-12-24) — queued
+### X11: E6 flow reversal + B1 noise split (2026-12-24) — done (job 4846854, analysis 4851310)
+- **Result** (`$RUNS/e6-inversion/summary.md`; 48 units; distances in seed spreads, ~0.05 rad):
+
+  | | strength 5 | strength 1 |
+  |---|---|---|
+  | B1: vary video noise only | 1.15 | |
+  | B1: vary action noise only | 0.23 | |
+  | Euler-16 round trip (mean / median) | 1.00 / 0.75 | 0.45 / 0.40 |
+  | Euler-32 round trip | 1.21 / 0.85 | 0.45 / 0.38 |
+  | production round trip, 16 / 32 inversion steps | 0.98 / 1.73 | 0.51 / 0.54 |
+  | Euler-16 regenerate vs production (sampler gap) | 0.40 | 0.34 |
+  | recovered noise cosine to true, video / action (Euler-16) | 0.09 / 0.80 | 0.38 / 0.81 |
+  | recovered video noise norm ratio / isotropy (true: 1.0 / 0.94) | 0.33 / 0.69 | 0.19 / 0.48 |
+
+- **Reading:** H8 holds: behaviour variance is almost all video noise. H7 fails where it matters:
+  at the production guidance (5) inverting and regenerating is as different as a new seed on
+  average, with a heavy tail (means well above medians), and more inversion steps make it worse,
+  so the error is not discretisation but the guided velocity being far from invertible. This is
+  the known failure of plain inversion under classifier-free guidance ("Null-text inversion for
+  editing real images using guided diffusion models", Mokady et al., CVPR 2023, arXiv 2211.09794).
+  The recovered video noise is also atypical (norm a third of a Gaussian draw, isotropy 0.69 vs
+  0.94), which StressDream-style typicality checks flag (Seo et al., CoRL 2026; arXiv 2606.00267).
+  Action noise inverts fine but barely matters (0.23).
+- **Consequence for the plan:** FRS-style steering by inverting DreamZero's chunks ("Flow reversal
+  steering", Tang, Chen, Wagenmaker, Finn, Levine, arXiv 2606.13675) is not viable at strength 5
+  without a better inversion (e.g. null-text-style optimisation or inverting with the unguided
+  velocity); DSRL-style noise policies ("DSRL: steering your diffusion policy with latent-space
+  RL", Wagenmaker et al., arXiv 2506.15799) should act on the video noise, not the action noise,
+  as LoRN found. Deprioritise inversion-based steering; keep video-noise steering.
+- **Trust:** 48 units at the X6 states, 2 strengths, one checkpoint. The regression check passed
+  bit-exact; Euler regenerate is 0.3-0.4 seed spreads from production, so the Euler arm is a
+  slightly different sampler, not a copy. Not shown: whether a better inversion would work.
 - **Questions:** H7 and H8. What runs: `sweeps/e6_inversion.toml` (`scripts/invert_chunks.py`),
   job 4838710 failed (stored video latents were in the scheduler's (B,F,C,H,W) layout, injection expects (B,C,F,H,W); fixed in the server), rerun as 4846854. The regression check 4838704 passed (5/5 bit-exact). Production and 16-step Euler sampling both ran on GPU (9 and 17 passes). 48 (state, seed)
   units at the X6 states; strengths 5 and 1; Euler with 16 and 32 steps; production regenerate;
@@ -414,7 +453,7 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
 
 Updated 2026-12-24. Details in `docs/plan_e5_e6.md`; literature ideas ranked below by value per GPU-hour.
 
-1. **Running / queued:** E6 (open loop), X18 (open loop), S0 (CPU), X9r (E5 dataset), X10 (grasp
+1. **Running / queued:** X18 (open loop), S0 (CPU), X9r (E5 dataset), X10 (grasp
    pose + placement approach), X9r strengths, RoboLab preview.
 2. **Free, on existing data (CPU):** S0 block map with 3-PC separability (added; after Hong et al., "Steering robustness into world
    action models via mechanistic interpretability and optimal control", arXiv 2607.14943, who find
@@ -428,7 +467,7 @@ Updated 2026-12-24. Details in `docs/plan_e5_e6.md`; literature ideas ranked bel
    value function, X16 manifold steering, X17 visual-context steering, X19 Robometer scoring
    (needs the model), X12b subtask sequences.
 
-**Done:** X4c, X4r, X5 (E1), X6 (screen), X8 (E4), randomised layouts (checked), storage archive.
+**Done:** X4c, X4r, X5 (E1), X6 (screen), X8 (E4), X11 (E6/B1: H8 holds, H7 fails at strength 5), randomised layouts (checked), storage archive.
 
 ## Open issues to revisit
 
