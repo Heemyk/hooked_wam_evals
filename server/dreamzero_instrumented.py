@@ -211,6 +211,7 @@ def _tensor_device(x) -> torch.device | None:
 class Args:
     model_path: str = "./checkpoints/DreamZero-DROID"
     port: int = 8000
+    host: str = "127.0.0.1"  # localhost only: the server has no auth (Modal's tunnel passes 0.0.0.0)
     log_root: str = "./dz_logs"
     enable_dit_cache: bool = True  # False => all 16 steps run (needed for per-step probing)
     record_block_stride: int = 1  # record every k-th block
@@ -827,10 +828,10 @@ def main(args: Args) -> None:
             startup_check(wrapper)
         cfg = PolicyServerConfig(image_resolution=(180, 320), needs_wrist_camera=True, n_external_cameras=2,
                                  needs_stereo_camera=False, needs_session_id=True, action_space="joint_position")
-        RoboarenaServer(policy=wrapper, server_config=cfg, host="0.0.0.0", port=args.port).serve_forever()
+        RoboarenaServer(policy=wrapper, server_config=cfg, host=args.host, port=args.port).serve_forever()
     else:
         # Non-zero ranks follow rank 0's broadcasts; seeds arrive inside the converted obs.
-        server = WebsocketPolicyServer(policy=policy, host="0.0.0.0", port=args.port,
+        server = WebsocketPolicyServer(policy=policy, host=args.host, port=args.port,
                                        metadata={}, output_dir=None, signal_group=signal_group)
         import asyncio
         asyncio.run(server._worker_loop())
