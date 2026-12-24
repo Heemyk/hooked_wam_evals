@@ -165,6 +165,9 @@ approach-side wording moved the approach path. *Why:* the arm always ends in a n
 grasp (4-12 deg), which locks the final approach, so "approach from the left" has little room.
 *Wrong if:* paired effects on grasp_tilt_deg, grasp_from_left, grasp_fingers_along_x are within the
 neutral control's. Test: X10.
+*Result (X10s, open loop, 2026-12-24): not supported at strength 5.* The grasp wordings move the
+planned actions no more than a null edit (0.2-0.7 seed spreads between opposite wordings, vs 0.3-0.8
+for "please"), so X10 was not run closed loop.
 
 **H12 (modifiers on the placement stage act as weakly as on the pick).** "Bringing it to the bowl
 from the left / right" shifts which side the object arrives from (place_approach_from_left) in
@@ -172,6 +175,11 @@ opposite directions, but by no more than the pick-stage side modifiers did (< 1 
 where-edits that change the goal ("put it to the left of the bowl") move the final position a lot.
 *Wrong if:* the placement-approach pair separates by more than the seed spread. Test: X10 (manner)
 vs X9r place_left / place_right (goal).
+*Result (2026-12-24): supported.* Manner (X10s, open loop): "bringing it to the {target} from the
+left / right" is 0.32 seed spreads apart at approach vs 0.31 for the null edit. Goal (X9r, closed
+loop, 48 episodes each): "to the left of" ends with the object > 5 cm to the robot's left of the
+receptacle in 35/48 episodes (right: 6/48); "to the right of" 34/48 right (left: 6/48); the base
+prompt 3/48 left, 5/48 right. Where-edits are followed; how-edits are not.
 
 **H13 (a modifier's effect travels through the imagined video).** (a) Sufficient: denoising the
 actions under the *base* prompt against the video imagined under the *modifier* prompt reproduces
@@ -248,7 +256,28 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
 
 ## Runs
 
-### X10: grasp-pose modifiers (2026-12-24) — held behind X10s (job 4848163)
+### X10s: open-loop gate for X10 (2026-12-24) — done (job 4855999, analysis 4960796): no pair passes
+- **What ran:** `sweeps/x10s_grasp_screen.toml`, open loop at the X6 states (4 phases of the 3
+  validation episodes, 2 seeds = 24 units), base prompt plus the 8 X10 wordings and a null edit
+  ("{base} please"); shift of the planned action chunk in seed spreads. 15.7 min on 2 GPUs (~0.5
+  GPU-h). First GPU run of the new server code: STARTUP CHECK MATCH (actions hash 6792cf052dff).
+- **Result** (`$RUNS/x10s-grasp-screen/summary.md`, means over 6 units per phase; medians lower):
+
+  | phase | null edit | side/top | left/right side | front-back/left-right faces | bin from left/right |
+  |---|---|---|---|---|---|
+  | approach | 0.31 | 0.30 | 0.19 | 0.43 | 0.32 |
+  | pre-grasp | 0.79 | 0.32 | 0.40 | 0.68 | 0.81 |
+
+  (Pair columns are the distance between the two opposite wordings.)
+- **Gate verdict:** no pair is >= 0.75 seed spreads apart *and* >= 2x the null edit's shift at
+  approach or pre-grasp. Closest: the placement pair at pre-grasp, 0.81 against a bar of 1.58 (its
+  median is 0.21). Each wording moves the plan about as much as adding "please" does.
+- **Decision (2026-12-24, per the gate agreed earlier):** X10 cancelled (job 4848163 and its archive
+  job 4848164), saving ~24 GPU-h. H11 and the manner half of H12 are answered open loop (below).
+- **Caveat:** 6 units per phase and strength 5 only; X9r strengths (below) hints that modifiers bite
+  more at strength 7, which this screen did not test.
+
+### X10: grasp-pose modifiers (2026-12-24) — cancelled: no wording passed X10s (job 4848163)
 - **Correction (2026-12-24, audit):** this entry said "queued (job 4847363)" with 240 episodes.
   Current state: trimmed to 120 episodes (see GPU budget; `sweeps/x10_grasp_pose.toml`: 10 prompts
   × 3 scenes × layouts 1-4 × seed 0, ~24 GPU-h), resubmitted as job 4848163 and held until the
@@ -289,7 +318,24 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
   (corrected 2026-12-24 from "32"): all scene 1, 5 prompts (faster, from left/right and their
   alternates). Placed (held 1 s) 32/33; 26/33 under the old last-state count.
 
-### X9r: E5a stage 1 on randomised layouts (2026-12-24) — running (jobs 4846378, 4846396)
+### X9r: E5a stage 1 on randomised layouts (2026-12-24) — done (jobs 4846378, 4856003; features recomputed 4960797-98)
+- **Result, prompts (768 episodes, all finished; held-1-s success; paired with the same scene,
+  layout and seed under the base prompt; mean ± SE over 48 pairs):**
+  - Placed: base 33/48; neutral rewordings 35 and 40/48; the manner modifiers 29-39/48 (lift high
+    29, keep low 30); the goal edits place left / right 6/48 each (success checks the original
+    goal, so this is expected, see H12).
+  - Manner modifiers do nothing measurable at strength 5: peak object lift changes by -1.1 to
+    +1.7 cm (SE ~1.2 cm), lift high minus keep low -1.3 ± 1.4 cm (n = 43); active EE speed by
+    <= 0.005 m/s for faster and slower alike; approach side by <= 2 mm. Consistent with X6 and X10s.
+  - Goal edits are followed (H12): see the H12 result for the counts.
+- **Result, strengths (42 episodes, strength 7, layouts 1-2, seed 0; strength-1 arm dropped):**
+  placed none 5/6 at 7 (3/6 at 5), lift high 4/6, keep low 2/6, neutral 4/6, place left/right 0/6.
+  Lift high vs none (both at 7): +4.8 ± 2.0 cm peak object lift, 5/5 pairs positive; keep low vs
+  none: -5.3 ± 3.4 cm, 4/5 negative; lift high minus keep low +9.3 ± 4.5 cm (n = 4 with both
+  grasped). The same 6 placements at strength 5: -3.5 ± 7.4 cm. **Suggestive only (n = 4-5):**
+  manner modifiers may need stronger text guidance to act, in line with X8 (E4 at w = 15: lift high
+  minus keep low +9.3 ± 2.9 cm). Cheapest test, not yet run: lift high / keep low / none at
+  strength 7 on layouts 3-8, seed 0 (54 episodes, ~11 GPU-h).
 - 16 prompts × 3 scenes × 8 layouts × 2 seeds = 768 episodes at strength 5. Activations every 3rd
   chunk.
 - **Correction (2026-12-24, audit):** the strength-transfer part is no longer "6 prompts at 1 and 7
@@ -780,9 +826,9 @@ Updated 2026-12-24 after E6, X18 and X12 (re-ranked with the research-scientist 
 in `docs/plan_e5_e6.md`. Headline: within a chunk, DreamZero's actions follow its imagined video
 almost exactly (X18), so steering means steering the video. Inversion-based steering is out (E6).
 
-1. **Running / queued:** S0 (CPU; still running, probe script being fixed before its summary is
-   read), X9r (E5 dataset), X10s (X10's open-loop gate), RoboLab preview
-   (after the asset refetch), X9r strengths (strength 7 only). X10 held.
+1. **Running / queued (2026-12-24, evening):** S0 refit with held-1-s `placed` labels (CPU, job
+   4960883). Nothing on GPUs. X9r, X9r strengths, X10s and the RoboLab preview are done; X10
+   cancelled by its gate.
 2. **Free, next (CPU):** S-B1 (H14): planned-feature spread across video-noise draws at fixed
    states, from the X11 records, plus the inversion diagnostics for H16 (pooled-denominator ratios,
    recovered noise regressed on true noise and x0, the inverse's timesteps). X20 CMI by phase from
@@ -794,6 +840,13 @@ almost exactly (X18), so steering means steering the video. Inversion-based stee
    video-noise selection, ~18 GPU-h, needs client support (snapshot, N candidates, score, restore).
    Replaces inversion-based steering; records activations on candidates for prompt-free X13 directions.
 5. **RoboLab spike:** 2-3 episodes on each of 8 ported tasks (~5 GPU-h), once the preview passes.
+   *Preview (job 4853902, 2026-12-24):* all 8 RoboLab scenes (101-108) load in Isaac Sim 6 and the
+   task objects settle in place (moved < 0.04 mm, no tilt). The "ok: false" on 103, 104, 107, 108 is
+   the preview's root-height check (bins and the butter have their root at or below the table top;
+   their boxes sit on it), not a fall. Each scene then stopped with KeyError at layout 1: RoboLab
+   scenes have no randomised-layout rule, so they run at layout 0 only. Still to do before the
+   spike: fill each SceneSpec's geometry from the printed bounding boxes (clears
+   `geometry_provisional`).
 6. **Only if needed:** X11b (H16), inversion repair (start the inverse at the last nonzero sigma
    from the recorded trajectory, plus 2 fixed-point iterations as in "ReNoise: real image inversion
    through iterative noising", Garibi et al., arXiv 2403.14602), ~1.2 GPU-h plus a server change;
@@ -805,12 +858,12 @@ almost exactly (X18), so steering means steering the video. Inversion-based stee
 **Cut:** null-text optimisation (backprop through the 14B DiT; targets the smaller error term) and
 further inversion variants; the E3 strength-1 arm; the strength-1 arm of X9r strengths (decided
 2026-12-24: strength 1 is a broken policy; saves ~8 GPU-h; resubmitted as job 4856003, 42 episodes).
-**Gated (decided 2026-12-24):** X10 (job 4848163, ~24 GPU-h) is on hold until X10s (job 4855999,
+**Gated (decided 2026-12-24; resolved the same day: no pair passed, X10 cancelled):** X10 (job 4848163, ~24 GPU-h) is on hold until X10s (job 4855999,
 `sweeps/x10s_grasp_screen.toml`, ~0.55 GPU-h) shows which wording pairs move the planned actions
 apart by >= 0.75 seed spreads and >= 2x the null edit at approach or pre-grasp; X10 then runs only
 those pairs (plus none/neutral).
 
-**Done:** X4c, X4r, X5 (E1), X6 (screen), X8 (E4), X11 (E6/B1: H8 holds, H7 refuted), X12
+**Done:** X4c, X4r, X5 (E1), X6 (screen), X8 (E4), X9r (E5 dataset), X10s (gate: X10 not run), X11 (E6/B1: H8 holds, H7 refuted), X12
 (language moves actions 1-3 seed spreads, null edit 0.28, median over all phases), X18 (actions
 follow the video: H13 supported, H9's phase pattern refuted), randomised layouts (checked), storage archive.
 
