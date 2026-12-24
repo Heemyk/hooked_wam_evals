@@ -11,7 +11,10 @@ import re
 import sys
 from pathlib import Path
 
-REF = re.compile(r"@([^@]+\.(?:usda?|usdc|usdz|png|jpg|jpeg|exr|hdr|mdl))@", re.I)
+EXT = r"\.(?:usda?|usdc|usdz|png|jpg|jpeg|exr|hdr|mdl)"
+REF = re.compile(r"@([^@]+" + EXT + r")@", re.I)
+# binary crate files (and .mdl texture_2d("...") calls) store paths as bare strings, no @...@
+BARE = re.compile(r"((?:\.{1,2}/)?[A-Za-z0-9_][A-Za-z0-9_./ -]*" + EXT + r")(?![A-Za-z0-9_])", re.I)
 POINTER = b"version https://git-lfs"
 
 
@@ -22,12 +25,12 @@ def is_pointer(p: Path) -> bool:
 
 def refs(p: Path) -> list[Path]:
     data = p.read_bytes()
-    if not p.suffix.lower() == ".usda" and b"#usda" not in data[:8]:
-        # binary crate files: references are stored as plain strings too
-        text = data.decode("latin-1")
+    if data[:5] == b"#usda":
+        found = REF.findall(data.decode("utf-8", "replace"))
     else:
-        text = data.decode("utf-8", "replace")
-    return [(p.parent / m).resolve() for m in REF.findall(text) if "://" not in m]
+        found = BARE.findall(data.decode("latin-1"))
+    # bare matches can be module names (OmniPBR.mdl) or noise; main() skips paths that do not exist
+    return [(p.parent / m.strip()).resolve() for m in found if "://" not in m]
 
 
 def main() -> None:
@@ -43,7 +46,7 @@ def main() -> None:
         if is_pointer(p):
             need.add(str(p.relative_to(root)))
             continue
-        if p.suffix.lower() in (".usd", ".usda", ".usdc"):
+        if p.suffix.lower() in (".usd", ".usda", ".usdc", ".mdl"):
             todo.extend(refs(p))
     print(",".join(sorted(need)))
 

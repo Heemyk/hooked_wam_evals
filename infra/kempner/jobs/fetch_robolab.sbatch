@@ -2,7 +2,7 @@
 # Fetch NVlabs/RoboLab (Apache-2.0) and the LFS assets of the scenes we port, to lab storage:
 #   kctl.sh submit fetch_robolab [SCENES=banana_bowl:two_bin:...]
 # Clones without LFS content, pulls the chosen scene files, then every object/fixture/material
-# file those scenes reference (followed recursively through .usd/.usda references).
+# file those scenes reference (followed recursively through .usda, binary .usd and .mdl references).
 #SBATCH --job-name=se-fetch
 #SBATCH --partition=kempner_cpu
 #SBATCH --cpus-per-task=2
@@ -21,7 +21,7 @@ git log -1 --format='RoboLab commit %H %cd'
 INC=$(echo "$SCENES" | tr ':' '\n' | sed 's|^|assets/scenes/|; s|$|.usda|' | paste -sd, -)
 git lfs pull --include="$INC,$EXTRA"
 # Follow references: pull what the pulled files point at, until nothing new appears.
-for round in 1 2 3 4 5; do
+for round in 1 2 3 4 5 6 7 8; do
   NEED=$(apptainer exec "$IMAGES/sim.sif" "$UV_PROJECT_ENVIRONMENT/bin/python" \
     "$REPO/scripts/usd_deps.py" "$DEST" $(echo "$SCENES" | tr ':' '\n' | sed 's|^|assets/scenes/|; s|$|.usda|'))
   [ -z "$NEED" ] && break
