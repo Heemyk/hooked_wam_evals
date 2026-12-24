@@ -119,7 +119,7 @@ The fields travel to every rank as `ChunkControl`.
 |---|---|
 | `video_seed`, `action_seed` | Noise seeds for this chunk (default: upstream's 1140). |
 | `cfg_scale` | Guidance strength on the video, including 1 on 2 GPUs. Both passes still run, so the negative action prediction is always logged. |
-| `clamp: record\|replay`, `clamp_tag` | `record` stores this query's noisy video latents for each denoising step. `replay` feeds the latents stored under the same tag instead, so only the action stream responds to the new inputs (E2/E3). |
+| `clamp: record\|replay\|noise`, `clamp_tag` | `record` stores this query's noisy video latents for each denoising step. `replay` feeds the latents stored under the same tag instead, so only the action stream responds to the new inputs (E2/E3). `noise` (no tag) stores the first denoising pass's video input and timestep and feeds them at every later pass, so the video never denoises (the X18 noise control). |
 | `snapshot`, `restore` (tags) | Save the session state after this query, or continue from a saved one under a new session id (branching conditions from one history). **Untested on GPU.** At most 2 snapshots are kept, in host RAM. |
 
 Each record adds `cfg_scale`, `clamp_mode`, `clamp_misses`, and `action_pred_cond` / `action_pred_neg`: the action velocity from each pass, per DiT step, with shape (steps, 24, 32).

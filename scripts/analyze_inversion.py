@@ -90,6 +90,13 @@ def main(sweep_dir: tyro.conf.Positional[Path]) -> None:
                         eh, e = rr.get(f"final_{stream}"), rP.get(f"noise_{stream}")
                         if eh is None or e is None:
                             continue
+                        if stream == "action":
+                            # (1, 24, 32): only the first 8 action dims are used; the other 24 are
+                            # padding the model may pass through untouched, which would inflate the
+                            # cosine (code review 2026-12-24). Report used dims, and padding separately.
+                            pad_h, pad = eh[..., 8:], e[..., 8:]
+                            stats[(w, f"{label}{n}_noise_cos_action_padding")].append(cos(pad_h, pad))
+                            eh, e = eh[..., :8], e[..., :8]
                         stats[(w, f"{label}{n}_noise_cos_{stream}")].append(cos(eh, e))
                         stats[(w, f"{label}{n}_noise_norm_ratio_{stream}")].append(
                             float(np.linalg.norm(eh) / np.sqrt(eh.size)))

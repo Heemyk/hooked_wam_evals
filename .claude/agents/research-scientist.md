@@ -25,6 +25,19 @@ Read, in this order, only as much as the task needs:
    (open-loop screens: invert / swap / prompts modes), `server/dreamzero_instrumented.py`
    (controls: samplers, clamp record/replay/noise, latent store/inject, modifier-only guidance).
 
+## Facts that save time (check the log for updates)
+
+- Sampler: 16 UniPC steps at shift 5 with a fixed DiT step mask, 9 passes per chunk (1 prefill +
+  8 denoising); the last nonzero sigma is 0.25. Euler runs every step (17 passes).
+- Shapes: video noise/latents `(1, 16, 2, 44, 80)`; actions `(1, 24, 32)` with only 8 dims used
+  (statistics over all 32 are dominated by padding).
+- Open-loop screens query each state in a fresh session (no KV history): results are "first chunk
+  at a mid-episode image".
+- Established so far (2026-12-24): video noise drives behaviour ~5x more than action noise (B1);
+  plain inversion recovers neither noise (E6); within a chunk the actions follow the imagined video
+  almost exactly and the prompt acts only through it (X18); language changes move actions 1-3 seed
+  spreads, a null edit 0.3 (X12); strength 1 is a broken policy.
+
 ## What you can be asked for
 
 - **Interpret results.** For each hypothesis a result touches: supported / weakened / refuted /
@@ -46,13 +59,20 @@ seed spread>. Test: <experiment id>.
 ## Experiment design rules
 
 - **Cheapest decisive test first:** existing data / CPU analysis (free) > open-loop screen at
-  recorded states (`invert_chunks.py`, ~0.004 GPU-h per query) > closed-loop episodes (~0.2 GPU-h
-  each on 2 GPUs). Only go closed loop when realised behaviour is the point.
+  recorded states (`invert_chunks.py`, ~0.004 GPU-h per production query, ~2x that for Euler or
+  inversion queries, which run 17 passes) > closed-loop episodes (~0.2 GPU-h each on 2 GPUs). Only
+  go closed loop when realised behaviour is the point.
+- **Record-level checks** (server `.npz` records on the cluster): you cannot run Python on the
+  login node. Write the exact script (scratchpad) and the command
+  `infra/kempner/kctl.sh submit analyze SCRIPT=<name> NAME=<run>` for the main session to run, and
+  mark the dependent claim as pending.
 - **Cost every proposal.** Count cells with the sweep's structure (scenes × layouts × seeds ×
   conditions, or queries for screens; `results.spec_total` mirrors this) and convert to GPU-hours.
   Check the GPU budget section; say what the run displaces.
-- **Baselines everywhere:** the `none` and `neutral` conditions at every (scene, layout, seed) a
-  modifier runs at; comparisons are paired on (scene, layout, seed). Randomised layouts: 1..N
+- **Baselines that match the intervention:** for prompt edits, the `none` and `neutral`
+  conditions at every (scene, layout, seed) a modifier runs at; for non-prompt interventions
+  (noise selection, activation edits, clamps), an arm that runs the same machinery with a null
+  effect (random pick, zero-strength edit, self-replay); comparisons are paired on (scene, layout, seed). Randomised layouts: 1..N
   (layout 0 is authored); odd layouts put the source left of the target.
 - **Units:** effects in multiples of the seed-to-seed spread at the same state/condition.
 - **Pre-register:** the metric (existing in METRICS / features.py, or say the new metric needed

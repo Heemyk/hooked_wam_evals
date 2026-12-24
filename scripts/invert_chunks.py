@@ -172,6 +172,7 @@ def main(cfg: Config) -> None:
                                       "step": step, "seed": sd, "name": name, "cfg_scale": s, "prompt": prompt,
                                       "control": {k: v for k, v in ctl.items() if k != "record"},
                                       "record_path": d.get("record_path"), "dit_steps_run": d.get("dit_steps_run"),
+                                      "clamp_misses": d.get("clamp_misses"),
                                       "rpc_s": time.perf_counter() - tq}) + "\n")
                 res.flush()
             np.savez(arr_path, **arrays)

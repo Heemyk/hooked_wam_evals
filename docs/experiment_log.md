@@ -33,6 +33,9 @@ works at all, its effect largely disappears when the video is clamped to the unm
 *Wrong if:* the modifier's effect on its own metric survives clamping at similar size.
 *Precondition:* the modifier must have an effect to begin with. "Slowly" had none in X1, so H3 is
 untested; it needs a modifier that works (lift height or approach side are the candidates).
+*Update (X18, 2026-12-24):* for lift high and place left (the two with action effects), clamping
+the video to the unmodified plan removes the effect entirely (H13). Open loop only; closed-loop H3
+still needs a modifier with a realised effect.
 
 **H4 (modifier-only guidance steers continuously).** Adding w·(v_{l+mod} − v_l) to the video
 velocity moves the modifier's metric monotonically with w, before success collapses.
@@ -64,11 +67,14 @@ the guided velocity and regenerating reproduces its actions within the seed-to-s
 strengths 5 and 1.
 *Wrong if:* the round-trip action error exceeds the seed-to-seed distance. Tested both with a
 clean full-step Euler sampler (best case) and with the production sampler (UniPC + step mask).
-*Result (X11, 2026-12-24): refuted at the production strength, supported at strength 1.* Round trip
-at strength 5 is 0.98-1.0 seed spreads (16 steps; median 0.75-0.78) and worse with 32 steps (1.2-1.7);
-at strength 1 it is 0.45-0.54. The action noise is recovered well (cosine 0.80, norm 0.93 of a
-Gaussian draw); the video noise is not (cosine 0.09 at strength 5, norm 0.33, isotropy 0.68 against
-0.94 for true noise), and the video noise is what drives behaviour (H8).
+*Result (X11, corrected 2026-12-24): refuted.* The noise is not recovered at either strength.
+Video: cosine to the true noise 0.09 (strength 5) / 0.38 (strength 1), norm 0.33 / 0.19 of a
+Gaussian draw. Action (8 used dims): cosine about 0, norm 0.30. The action round trip is 0.75
+seed spreads median at strength 5 and 0.40 at strength 1, but strength 1 is the broken policy, so
+the actions passing there is not a usable inversion. (A first reading said the action noise was
+recovered with cosine 0.80; the code review found that came from the 24 padding dims, which the
+model passes through: cosine 0.94 there.) The pre-registered threshold (round trip < 1 seed spread)
+was too lax: a useful inversion needs well under 0.3.
 
 **H8 (B1: behavioural variance comes mostly through the video noise).** At a fixed state, changing
 only the video noise moves the actions about as much as changing both; changing only the action
@@ -87,6 +93,10 @@ actions towards the donor's. The effect is largest in approach and smallest in c
 present-state representation, not the imagined future, drives actions), or the effect is flat
 across phases. *Prior work:* yes for Cosmos 3 (NeurIPS 2026, mostly via future-token K/V), barely
 for Fast-WAM's architecture. ProWAM predicts the phase pattern. Test: X18.
+*Result (X18, 2026-12-24): first half strongly supported, phase pattern refuted.* With the donor's
+video clamped in, the actions land 0.05-0.17 seed spreads from the donor's and about 1 from their own
+(projection onto the donor direction 0.94-1.00 in every phase). The dependence is total in every
+phase, including carry and release, not mostly before contact.
 
 **H10 (readable is not writable, and writing works mid-depth).** For behaviour labels (lift height,
 approach side, placed), linear decodability rises with depth, but adding the decoded direction
@@ -116,6 +126,31 @@ most of the modifier's action change. (b) Necessary: with the modifier in the pr
 held to the base prompt's, the change disappears (X6 already found 0.03-0.04 of seed spread
 survives clamping, so (b) is expected). *Wrong if:* (a) the swap reproduces < 30% of the modifier's
 action change while (b) holds: then neither path alone carries it. Test: X18 swapM / clampP.
+*Result (X18, 2026-12-24): supported, (a) and (b) both near-total.* Base prompt with the
+modifier's video gives the modifier's actions (projection 0.998 for lift high, 0.994 for place left;
+0.02 seed spreads from M). Modifier prompt with the base video gives the base actions (projection
+0.00-0.01; 0.02 seed spreads from P), the same size as X6's clamp result. Within a chunk, given the
+state, the prompt reaches the actions only through the video.
+
+**H14 (video noise has more style headroom than modifiers).** At a fixed state, planned carry
+height varies across video-noise draws with an SD near the X6 seed SD (~0.8 cm), so best-of-8
+selection shifts it by ~1.4 SD (~+1.1 cm), as much as E4 "lift high" at w = 15 (+1.0 cm) while
+staying on the model's own distribution. *Wrong if:* the within-state SD at carry states is
+< 0.5 cm (or the lateral SD < 0.3 cm). Test: S-B1 (CPU, X11 records). Proposed by the
+research-scientist agent, 2026-12-24.
+
+**H15 (selecting video noise steers realised behaviour where guidance didn't).** Keeping the
+highest- (lowest-) planned-lift of N = 4 video-noise candidates in each carry chunk moves realised
+lift in opposite directions by >= 4 cm (max - min) with placement within 2/12 of baseline (X8 got
++6-8 cm only at 3/15 success; "keep low" never lowered the carry). *Wrong if:* max - min < 2 cm, or
+either arm loses > 3/12 placements. Control: random pick of 2 candidates (tests the
+snapshot/restore machinery). Test: X14a. Related: "LoRN" (arXiv 2611.23628) steers video noise with
+RL; "FK steering" (Singhal et al., arXiv 2501.06848) selects among particles.
+
+**H16 (the inversion fails at the sigma = 0 step, more than through guidance).** Starting the
+inverse from the forward trajectory's latent at the last nonzero sigma, with 2 fixed-point
+iterations, raises the video-noise cosine above 0.7 and brings the round trip under 0.3 seed
+spreads at strength 5. *Wrong if:* cosine < 0.3. Test: X11b (only if needed).
 
 ## Metrics (as of 2026-12-23)
 
@@ -170,7 +205,28 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
 - 16 prompts × 3 scenes × 8 layouts × 2 seeds = 768 episodes at strength 5; strength transfer:
   6 prompts at 1 and 7 (+ none at 5) on layouts 1-4, seed 0 = 156. Activations every 3rd chunk.
 
-### X12: does language matter at all? (2026-12-24) — queued (job 4848782, ~1 GPU-h)
+### X12: does language matter at all? (2026-12-24) — done (job 4848782, analysis 4854062)
+- **Result** (`$RUNS/x12-prompt-controls/summary.md`; shift of the action chunk in seed spreads,
+  median; 12 units per phase):
+
+  | prompt | all | approach | pre-grasp | carry | pre-release |
+  |---|---|---|---|---|---|
+  | empty `""` | 1.45 | 0.97 | 1.45 | 2.90 | 1.43 |
+  | "pick up the {target}" | 2.00 | 2.08 | 1.25 | 2.50 | 1.55 |
+  | "wave at the camera" | 1.13 | 1.07 | 1.14 | 1.78 | 1.08 |
+  | "{base} now" (null edit) | 0.28 | 0.30 | 0.44 | 0.24 | 0.20 |
+
+- **Reading:** language matters at every phase: every task change moves the actions 1-3 seed
+  spreads, against 0.2-0.4 for the null edit, and the effect is largest during carry. So small
+  modifier effects before contact are not because language is ignored there. Oddly, an unrelated
+  command ("wave at the camera") moves the actions *less* than a related counterfactual task: the
+  model may fall back on the visible task when the instruction doesn't fit the scene, in line with
+  "When vision overrides language: evaluating and mitigating counterfactual failures in VLAs"
+  (Fang et al., CoRL 2026, arXiv 2602.17659).
+- **Trust:** magnitudes only, open loop, fresh sessions: says the actions change, not that they do
+  the right thing. How upstream treats the empty prompt is unchecked (it may substitute a default
+  instruction), so the "" row is provisional.
+
 - Open loop at the X6 states, 4 seeds: base prompt vs empty prompt, a counterfactual task ("pick
   up the bowl/mug/bin"), an unrelated command ("wave at the camera") and the neutral "{base} now".
   Shift of the action chunk in seed-spread units, by phase (scripts/analyze_swap.py).
@@ -178,7 +234,28 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
   actions before contact, small modifier effects there say nothing about modifiers specifically.
 - **Expectation (CAG, ReSteer):** small shifts in approach (vision dominates), larger after grasp.
 
-### X18: imagined-future donor swap (2026-12-24) — queued (job 4848330, ~2 GPU-h)
+### X18: imagined-future donor swap (2026-12-24) — done (job 4848330, analysis 4854061)
+- **Result** (`$RUNS/x18-donor-swap/summary.md`; 48 units; medians; projections 0 = own, 1 = donor;
+  distances in seed spreads):
+  - Seed donor: swapQ projection 0.99 (pooled 0.994); 0.08 from Q, 0.99 from P. By phase, the
+    distance from the donor is 0.06 (approach), 0.10 (pre-grasp), 0.05 (carry), 0.11 (release).
+  - Modifier donor (swapM): projection 1.00 (lift high) / 1.00 (place left); 0.02 from M.
+  - Modifier prompt, base video (clampP): projection 0.00 / 0.00; 0.02 from P.
+  - Noise control (video held at its initial noise): 0.92 seed spreads from P (0.82-1.15 by phase).
+  - No clamp misses (the analysis now asserts this).
+- **Reading:** given the state, DreamZero's actions within a chunk are almost a function of the
+  imagined video trajectory: swap the video and you get the donor's actions in every phase; the
+  prompt has no effect left once the video is fixed. Supports H13 fully, H2 and H3 (open loop),
+  and the first half of H9; refutes H9's phase pattern. With the video held at noise, the actions
+  are about one seed spread away: as different as another seed, not wildly off. Whether those
+  actions succeed needs closed loop. When the video is clamped, the action noise moves the actions
+  only about 0.1 seed spreads (less than B1's 0.23 with free video).
+- **Consequence:** steering DreamZero = steering its imagined video. Interventions on the action
+  stream alone (action-noise policies, action-token activation edits) should do little; edits to
+  video noise, video tokens or video guidance carry the effect. X13 should target video tokens.
+- **Trust:** open loop, fresh sessions, 12 states, two modifiers. The clamp replaces the video
+  input at every denoising step, so the actions see the donor's video at every noise level; a
+  partial swap (late steps only) would say which noise levels matter.
 - **Questions:** H9 (do actions follow a swapped-in imagined video; by phase) and H13 (does a
   modifier's effect travel through the video). Open loop at the X6 states, 4 seeds, 48 units.
 - **Queries per unit:** P (base, seed A) and Q (base, seed B), both recorded; swapQ (seed A, Q's video
@@ -207,18 +284,29 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
   | Euler-32 round trip | 1.21 / 0.85 | 0.45 / 0.38 |
   | production round trip, 16 / 32 inversion steps | 0.98 / 1.73 | 0.51 / 0.54 |
   | Euler-16 regenerate vs production (sampler gap) | 0.40 | 0.34 |
-  | recovered noise cosine to true, video / action (Euler-16) | 0.09 / 0.80 | 0.38 / 0.81 |
+  | recovered noise cosine to true, video / action (Euler-16; action = 8 used dims) | 0.09 / -0.03 | 0.38 / 0.01 |
+  | recovered action noise norm ratio; cosine on the 24 padding dims | 0.31; 0.94 | 0.30; 0.94 |
   | recovered video noise norm ratio / isotropy (true: 1.0 / 0.94) | 0.33 / 0.69 | 0.19 / 0.48 |
 
-- **Reading:** H8 holds: behaviour variance is almost all video noise. H7 fails where it matters:
-  at the production guidance (5) inverting and regenerating is as different as a new seed on
-  average, with a heavy tail (means well above medians), and more inversion steps make it worse,
-  so the error is not discretisation but the guided velocity being far from invertible. This is
-  the known failure of plain inversion under classifier-free guidance ("Null-text inversion for
-  editing real images using guided diffusion models", Mokady et al., CVPR 2023, arXiv 2211.09794).
-  The recovered video noise is also atypical (norm a third of a Gaussian draw, isotropy 0.69 vs
-  0.94), which StressDream-style typicality checks flag (Seo et al., CoRL 2026; arXiv 2606.00267).
-  Action noise inverts fine but barely matters (0.23).
+- **Reading (corrected after the code review and the research-scientist review, 2026-12-24):**
+  - H8 holds: behaviour variance is almost all video noise, about 5x the action noise. Means
+    (1.15) exceed medians (1.04) partly because each unit divides by one P-P2 distance (Jensen);
+    the robust number is the ratio.
+  - H7 fails: neither noise is recovered at either strength (see H7). The action-noise cosine of
+    0.80 in the first reading was an artifact of the 24 padding dims (fixed in analyze_inversion.py).
+  - Not "just guidance": at the same step count, the video cosine is 0.09 at strength 5 and 0.38
+    at strength 1, so guidance hurts, as for plain inversion under classifier-free guidance
+    ("Null-text inversion for editing real images using guided diffusion models", Mokady et al.,
+    CVPR 2023, arXiv 2211.09794). But more steps *help* the noise recovery (cosine 0.09 -> 0.28 at
+    strength 5, 0.38 -> 0.60 at strength 1; norm 0.33 -> 0.40). Only the action round trip doesn't
+    improve. Likely cause (H16): the first inverse step evaluates the model at sigma = 0 on clean
+    latents, where the noise is unidentifiable. With 16 steps at shift 5 the last nonzero sigma is
+    0.25 (0.14 at 32), so that step throws away most of the noise.
+  - The step mask is ruled out: inverting production latents gives the same cosine as inverting
+    Euler latents (0.095 vs 0.089). The Euler-production sampler gap (0.3-0.4) sets a floor only
+    for the production round trip.
+  - The recovered video noise is atypical (norm a third of a Gaussian draw, isotropy 0.69 vs 0.94),
+    which StressDream-style typicality checks flag (Seo et al., CoRL 2026; arXiv 2606.00267).
 - **Consequence for the plan:** FRS-style steering by inverting DreamZero's chunks ("Flow reversal
   steering", Tang, Chen, Wagenmaker, Finn, Levine, arXiv 2606.13675) is not viable at strength 5
   without a better inversion (e.g. null-text-style optimisation or inverting with the unguided
@@ -228,6 +316,9 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
 - **Trust:** 48 units at the X6 states, 2 strengths, one checkpoint. The regression check passed
   bit-exact; Euler regenerate is 0.3-0.4 seed spreads from production, so the Euler arm is a
   slightly different sampler, not a copy. Not shown: whether a better inversion would work.
+  Every query is a fresh session (chunk index 0, no KV history), so this is "first chunk at a
+  mid-episode image"; 12 states (3 episodes x 4 phases), the 4 seeds are not independent states.
+  `euler{n}_video_roundtrip` was never computed (P2 exports no final video); fix the plan if needed.
 - **Questions:** H7 and H8. What runs: `sweeps/e6_inversion.toml` (`scripts/invert_chunks.py`),
   job 4838710 failed (stored video latents were in the scheduler's (B,F,C,H,W) layout, injection expects (B,C,F,H,W); fixed in the server), rerun as 4846854. The regression check 4838704 passed (5/5 bit-exact). Production and 16-step Euler sampling both ran on GPU (9 and 17 passes). 48 (state, seed)
   units at the X6 states; strengths 5 and 1; Euler with 16 and 32 steps; production regenerate;
@@ -451,25 +542,50 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
 
 ## Plan (in order)
 
-Updated 2026-12-24. Details in `docs/plan_e5_e6.md`; literature ideas ranked below by value per GPU-hour.
+Updated 2026-12-24 after E6, X18 and X12 (re-ranked with the research-scientist agent). Details
+in `docs/plan_e5_e6.md`. Headline: within a chunk, DreamZero's actions follow its imagined video
+almost exactly (X18), so steering means steering the video. Inversion-based steering is out (E6).
 
-1. **Running / queued:** X18 (open loop), S0 (CPU), X9r (E5 dataset), X10 (grasp
-   pose + placement approach), X9r strengths, RoboLab preview.
-2. **Free, on existing data (CPU):** S0 block map with 3-PC separability (added; after Hong et al., "Steering robustness into world
-   action models via mechanistic interpretability and optimal control", arXiv 2607.14943, who find
-   separability predicts steerability; our variant uses a logistic classifier and balanced accuracy); X20 CMI by phase from the X6 screen arrays; StressDream (Seo et al., CoRL 2026; arXiv 2606.00267) typicality tests
-   (isotropy, spectral flatness; added to analyze_inversion.py) on E6's recovered noise.
-3. **Cheap GPU, next:** X12 (queued). RoboLab spike: 2-3 episodes on each of 8 ported tasks
-   (~5 GPU-h) to check DreamZero is competent there.
-4. **After S0 / X9r:** X13 activation addition at the blocks S0 picks (open loop first, closed loop
-   only for directions that move actions) — the central write test with X18.
-5. **Deferred (cost or dependency):** X14 best-of-N / FK (many samples per chunk), X15 placed-probe
-   value function, X16 manifold steering, X17 visual-context steering, X19 Robometer scoring
-   (needs the model), X12b subtask sequences.
+1. **Running / queued:** S0 (CPU), X9r (E5 dataset), RoboLab preview (after the asset refetch),
+   X10 (grasp pose + placement approach), X9r strengths.
+2. **Free, next (CPU):** S-B1 (H14): planned-feature spread across video-noise draws at fixed
+   states, from the X11 records, plus the inversion diagnostics for H16 (pooled-denominator ratios,
+   recovered noise regressed on true noise and x0, the inverse's timesteps). X20 CMI by phase from
+   the X6 arrays. S0's 3-PC separability (after Hong et al., "Steering robustness into world action
+   models via mechanistic interpretability and optimal control", arXiv 2607.14943).
+3. **After S0 / X9r:** X13 activation addition, targeting *video* tokens at early denoising steps
+   (X18: actions only read the video).
+4. **If S-B1 passes (best-of-8 moves planned carry height >= 1 cm):** X14a (H15), closed-loop
+   video-noise selection, ~18 GPU-h, needs client support (snapshot, N candidates, score, restore).
+   Replaces inversion-based steering; records activations on candidates for prompt-free X13 directions.
+5. **RoboLab spike:** 2-3 episodes on each of 8 ported tasks (~5 GPU-h), once the preview passes.
+6. **Only if needed:** X11b (H16), inversion repair (start the inverse at the last nonzero sigma
+   from the recorded trajectory, plus 2 fixed-point iterations as in "ReNoise: real image inversion
+   through iterative noising", Garibi et al., arXiv 2403.14602), ~1.2 GPU-h plus a server change;
+   only if the thesis needs FRS-style offline labelling.
+7. **Deferred:** X15 placed-probe value function, X16 manifold steering, X17 visual-context
+   steering, X19 Robometer scoring, X12b subtask sequences, X18b partial swaps (which noise levels
+   of the video matter).
 
-**Done:** X4c, X4r, X5 (E1), X6 (screen), X8 (E4), X11 (E6/B1: H8 holds, H7 fails at strength 5), randomised layouts (checked), storage archive.
+**Cut:** null-text optimisation (backprop through the 14B DiT; targets the smaller error term) and
+further inversion variants; the E3 strength-1 arm. **Suggested, not yet done (user's call):** gate
+X10 (~24 GPU-h) behind a ~0.5 GPU-h open-loop prompts-mode screen of the grasp wordings at
+pre-grasp states; drop the strength-1 arm of X9r strengths (~8 GPU-h; strength 1 is a broken policy).
+
+**Done:** X4c, X4r, X5 (E1), X6 (screen), X8 (E4), X11 (E6/B1: H8 holds, H7 refuted), X12
+(language moves actions 1-3 seed spreads, null edit 0.3), X18 (actions follow the video: H13
+supported, H9's phase pattern refuted), randomised layouts (checked), storage archive.
 
 ## Open issues to revisit
+
+- **From the code review (2026-12-24), not yet fixed.** (1) Replay and noise clamp modes hand
+  the stored tensor itself to the DiT (`kw["noisy_input"] = ref`), not a copy; if upstream ever
+  modifies it in place, a reference replayed twice (clampP for two modifiers) would be corrupted.
+  Add `.clone()` with the next server change and rerun the regression check. X18's clampP results
+  agree across both modifiers (0.02 seed spreads each), which argues against corruption so far.
+  (2) analyze_swap.py labels phases by chunk order within an episode; assert 4 chunks per episode
+  or carry the phase name from screen_states. (3) How upstream treats an empty prompt (X12's "")
+  is unchecked.
 
 - **Data retention (2026-12-24).** Netscratch deletes files 60 days old. All run folders are now
   archived to lab storage (`$RESULTS/runs/`, jobs/archive.sbatch; every sweep queues one when it
