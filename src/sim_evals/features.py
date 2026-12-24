@@ -182,6 +182,23 @@ def episode_features(ep_dir: Path, segment_start: int = 0) -> Features:
     else:
         f["lift_peak_obj_dz"] = f["lift_mean_obj_dz"] = f["lift_peak_ee_dz"] = NAN
 
+    # Placement approach: which side of the receptacle the object comes from over the last 10 cm
+    # (horizontal) before release, robot frame (+y = left, +x = far side).
+    if g is not None:
+        end = r if r is not None else len(src)
+        rel = src[g:end, :2] - obj[g:end, ti, :2]
+        d = np.linalg.norm(rel, axis=-1)
+        win = (d < FINAL_APPROACH_M) & (d > 0.01)
+        if win.any():
+            first = int(np.flatnonzero(win)[0])  # entry into the 10 cm zone
+            seg = rel[first:first + max(1, int(win[first:].sum()))]
+            f["place_approach_from_left"] = float(seg[:, 1].mean())
+            f["place_approach_from_far"] = float(seg[:, 0].mean())
+        else:
+            f["place_approach_from_left"] = f["place_approach_from_far"] = NAN
+    else:
+        f["place_approach_from_left"] = f["place_approach_from_far"] = NAN
+
     # Grasp pose at the carry grasp. The gripper base's +x axis points from the gripper towards
     # the fingertips (the approach direction); its +y axis is the finger-closing axis.
     if g is not None:

@@ -171,6 +171,36 @@ def ridge_cv(X: np.ndarray, y: np.ndarray, groups: np.ndarray, alphas: list[floa
     return best
 
 
+def sep3_cv(X: np.ndarray, yb: np.ndarray, groups: np.ndarray, folds: int) -> float:
+    """Linear separability in the top-3 principal components (WA-LQR's steerability predictor):
+    PCA and a logistic classifier fit on the training folds, balanced accuracy on held-out groups."""
+    ug = np.unique(groups)
+    fold_of = {g: i % folds for i, g in enumerate(np.random.default_rng(0).permutation(ug))}
+    f = np.array([fold_of[g] for g in groups])
+    correct = np.zeros(len(yb), bool)
+    seen = np.zeros(len(yb), bool)
+    for k in range(folds):
+        tr, te = f != k, f == k
+        if not te.any() or len(np.unique(yb[tr])) < 2:
+            continue
+        mu = X[tr].mean(0)
+        _, _, vt = np.linalg.svd(X[tr] - mu, full_matrices=False)
+        Z = lambda A: np.c_[(A - mu) @ vt[:3].T, np.ones(len(A))]  # noqa: E731
+        Ztr, Zte = Z(X[tr]), Z(X[te])
+        sd = Ztr[:, :3].std(0) + 1e-6
+        Ztr[:, :3] /= sd
+        Zte[:, :3] /= sd
+        w = np.zeros(4)
+        for _ in range(25):  # Newton steps, small ridge
+            pr = 1 / (1 + np.exp(-Ztr @ w))
+            H = Ztr.T @ (Ztr * (pr * (1 - pr))[:, None]) + 1e-3 * np.eye(4)
+            w -= np.linalg.solve(H, Ztr.T @ (pr - yb[tr]) + 1e-3 * w)
+        correct[te] = (Zte @ w > 0) == (yb[te] > 0.5)
+        seen[te] = True
+    acc = [correct[seen & (yb == c)].mean() for c in (0, 1) if (seen & (yb == c)).any()]
+    return float(np.mean(acc)) if len(acc) == 2 else float("nan")
+
+
 def leave_out(X: np.ndarray, y: np.ndarray, held: np.ndarray, alpha: float, classify: bool) -> float:
     """Train on ~held, score on held (e.g. one scene)."""
     classes = np.unique(y) if classify else None
@@ -209,11 +239,17 @@ def fit(cfg: Fit) -> None:
         if len(np.unique(ys[t])) < 2:
             print(f"{t}: constant in this data, skipped", flush=True)
             continue
-        sc = []
+        sc, sep = [], []
+        # binary version for the separability score: the class, or above/below the median
+        yb = ((ys[t] == np.unique(ys[t])[-1]) if cls else (ys[t] > np.median(ys[t]))).astype(np.float64)
         for j in range(len(sites)):
-            s, a = ridge_cv(X[:, j].astype(np.float32), ys[t], groups, cfg.alphas, cfg.folds, cls)
+            Xj = X[:, j].astype(np.float32)
+            s, a = ridge_cv(Xj, ys[t], groups, cfg.alphas, cfg.folds, cls)
             sc.append(s)
+            sep.append(sep3_cv(Xj.astype(np.float64), yb, groups, cfg.folds))
         res["scores"][t] = sc
+        res.setdefault("sep3", {})[t] = sep
+        print(f"{t:10s} best 3-PC separability {np.nanmax(sep):.3f} at {sites[int(np.nanargmax(sep))]}", flush=True)
         best = int(np.nanargmax(sc))
         print(f"{t:10s} best site {sites[best]} score {sc[best]:.3f}", flush=True)
         # leave-one-scene-out at the best site
@@ -241,6 +277,11 @@ def write_summary(out: Path, res: dict, sites: list[tuple]) -> None:
                     cells.append("–" if j is None else f"{sc[j]:.2f}")
             lines.append(f"| {b} | " + " | ".join(cells) + " |")
         lines += ["", f"Leave-one-scene-out at the best site: {res['leave_scene_out_at_best'][t]}", ""]
+        if t in res.get("sep3", {}):
+            sp = res["sep3"][t]
+            top = np.argsort(np.nan_to_num(sp, nan=-1))[::-1][:5]
+            lines += ["3-PC linear separability (balanced accuracy, WA-LQR's steerability predictor), top sites: "
+                      + ", ".join(f"{sites[j]} {sp[j]:.2f}" for j in top), ""]
     (out / "summary.md").write_text("\n".join(lines))
     print("\n".join(lines[:4]))
 

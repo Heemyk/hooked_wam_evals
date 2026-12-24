@@ -85,8 +85,29 @@ approach side, placed), linear decodability rises with depth, but adding the dec
 changes behaviour only at intermediate blocks (around 15–25 of 40). Late-block writes either do
 nothing or break the rollout. *Wrong if:* write effectiveness tracks probe accuracy (best where
 readability is best), or no block's write moves behaviour beyond seed spread at a success cost
-under 10 points. *Prior work:* REINS (video DiTs), physics CAVs (VideoMAE). Test: X10 for
-readability, X13 for writing.
+under 10 points. *Prior work:* REINS (video DiTs), physics CAVs (VideoMAE). Test: S0 (stage 0) and
+X9r for readability, X13 for writing.
+
+**H11 (naming the grasp moves the grasp).** Grasp-pose wording (from the side / top, from its
+left / right side, which faces the fingers close on) moves the realised grasp pose more than
+approach-side wording moved the approach path. *Why:* the arm always ends in a near-vertical
+grasp (4-12 deg), which locks the final approach, so "approach from the left" has little room.
+*Wrong if:* paired effects on grasp_tilt_deg, grasp_from_left, grasp_fingers_along_x are within the
+neutral control's. Test: X10.
+
+**H12 (modifiers on the placement stage act as weakly as on the pick).** "Bringing it to the bowl
+from the left / right" shifts which side the object arrives from (place_approach_from_left) in
+opposite directions, but by no more than the pick-stage side modifiers did (< 1 cm), while the
+where-edits that change the goal ("put it to the left of the bowl") move the final position a lot.
+*Wrong if:* the placement-approach pair separates by more than the seed spread. Test: X10 (manner)
+vs X9r place_left / place_right (goal).
+
+**H13 (a modifier's effect travels through the imagined video).** (a) Sufficient: denoising the
+actions under the *base* prompt against the video imagined under the *modifier* prompt reproduces
+most of the modifier's action change. (b) Necessary: with the modifier in the prompt but the video
+held to the base prompt's, the change disappears (X6 already found 0.03-0.04 of seed spread
+survives clamping, so (b) is expected). *Wrong if:* (a) the swap reproduces < 30% of the modifier's
+action change while (b) holds: then neither path alone carries it. Test: X18 swapM / clampP.
 
 ## Metrics (as of 2026-12-23)
 
@@ -141,6 +162,24 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
 - 16 prompts × 3 scenes × 8 layouts × 2 seeds = 768 episodes at strength 5; strength transfer:
   6 prompts at 1 and 7 (+ none at 5) on layouts 1-4, seed 0 = 156. Activations every 3rd chunk.
 
+### X18: imagined-future donor swap (2026-12-24) — queued (job 4848330, ~2 GPU-h)
+- **Questions:** H9 (do actions follow a swapped-in imagined video; by phase) and H13 (does a
+  modifier's effect travel through the video). Open loop at the X6 states, 4 seeds, 48 units.
+- **Queries per unit:** P (base, seed A) and Q (base, seed B), both recorded; swapQ (seed A, Q's video
+  stream); noise (video held at pure noise at the highest-noise timestep: the Fast-WAM control);
+  for lift_high and place_left: M (modifier prompt, recorded), swapM (base prompt, M's video),
+  clampP (modifier prompt, P's video).
+- **Mechanism:** the server's clamp record/replay swaps the DiT's video input at every denoising
+  step while actions denoise; new ClampMode.noise feeds the first pass's noise and timestep.
+- **Analysis:** scripts/analyze_swap.py: projections onto the donor direction (0 = own, 1 = donor).
+
+### GPU budget (2026-12-24)
+- Asked to be economical. Trimmed queued sweeps: X10 to 1 seed and no paraphrases (240 -> 120 with
+  the placement pair added), X9r strengths to layouts 1-2 (156 -> 78). Cheap open-loop tests
+  (X18, E6) go first in the queue; closed-loop sweeps only where realised behaviour is the point.
+- Committed now: X9r prompts 768 ep (~150 GPU-h, the E5 dataset), X10 120 (~24), X9r strengths 78
+  (~16), E6 + X18 (~5), RoboLab preview (<1). Free CPU work runs alongside: S0, separability.
+
 ### X11: E6 flow reversal + B1 noise split (2026-12-24) — queued
 - **Questions:** H7 and H8. What runs: `sweeps/e6_inversion.toml` (`scripts/invert_chunks.py`),
   job 4838710 failed (stored video latents were in the scheduler's (B,F,C,H,W) layout, injection expects (B,C,F,H,W); fixed in the server), rerun as 4846854. The regression check 4838704 passed (5/5 bit-exact). Production and 16-step Euler sampling both ran on GPU (9 and 17 passes). 48 (state, seed)
@@ -153,7 +192,7 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
 - **New server controls** (sampler, n_steps, store/inject latents): written 2026-12-24, untested
   on GPU until this run. The regression check covers the old controls.
 
-### X10: E5a stage 0, block map from existing records (2026-12-24) — running
+### S0: E5a stage 0, block map from existing records (2026-12-24) — running (job 4838721)
 - **Question:** which blocks, denoising steps and token types carry upcoming behaviour (planned
   height change, travel, joint step, gripper, episode outcome) and guidance strength?
 - **What runs:** `scripts/probe_blocks.py` on E1 + X8 records (every 3rd chunk, ~9,000 chunks,
@@ -365,22 +404,23 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
 
 ## Plan (in order)
 
-*2026-12-24: the literature pass (`docs/literature.md`) added X12–X20 and hypotheses H9–H10. The revised order is in `docs/plan_e5_e6.md` ("Order of work").*
+Updated 2026-12-24. Details in `docs/plan_e5_e6.md`; literature ideas ranked below by value per GPU-hour.
 
+1. **Running / queued:** E6 (open loop), X18 (open loop), S0 (CPU), X9r (E5 dataset), X10 (grasp
+   pose + placement approach), X9r strengths, RoboLab preview.
+2. **Free, on existing data (CPU):** S0 block map with 3-PC separability (added; WA-LQR's
+   steerability predictor); X20 CMI by phase from the X6 screen arrays; StressDream typicality tests
+   (isotropy, spectral whiteness) on E6's recovered noise.
+3. **Cheap GPU, next:** X12 empty / counterfactual prompt (how much language matters at all; open
+   loop at the X6 states, ~2 GPU-h). RoboLab spike: 2-3 episodes on each of 8 ported tasks
+   (~5 GPU-h) to check DreamZero is competent there.
+4. **After S0 / X9r:** X13 activation addition at the blocks S0 picks (open loop first, closed loop
+   only for directions that move actions) — the central write test with X18.
+5. **Deferred (cost or dependency):** X14 best-of-N / FK (many samples per chunk), X15 placed-probe
+   value function, X16 manifold steering, X17 visual-context steering, X19 Robometer scoring
+   (needs the model), X12b subtask sequences.
 
-See `docs/plan_e5_e6.md` for the E5/E6/data/environments plan (2026-12-24).
-
-
-- ~~X5 E1 closed loop~~ done. ~~X6 open-loop modifier screen~~ done.
-- **X8 E4 closed loop** (running, stage 1 of 2): lift height and approach side, w = 3, 5, 7, 10,
-  15 on the video, plus neutral. Stage 2: seeds 5–9 if effects are borderline; add w = 25 or the
-  video + actions target only for modifiers that show a direction.
-- **X7 E3 closed loop** (after X8 stage 1): the modifier written into the prompt at strength 5
-  (its video guidance equals E4 w = 5; this arm also changes the action prompt) and clamped to the
-  base plan at 5, plus "none, clamped" as the paired control. Strength 1 only as a cheap arm,
-  given X5. Modifiers: whichever X8 shows move behaviour, so the clamp test (H3) has something to
-  remove.
-- Watch samples of every condition on the dashboard (episodes and side-by-side pairs).
+**Done:** X4c, X4r, X5 (E1), X6 (screen), X8 (E4), randomised layouts (checked), storage archive.
 
 ## Open issues to revisit
 

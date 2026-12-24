@@ -42,6 +42,8 @@ def run(scene: int, layouts: list[int], out_dir: Path, device: str) -> None:
 
     env = make_env(scene, device)
     names = state_names(env)
+    print("LAYOUT objects", names["object_names"], flush=True)
+    print_bboxes(env)
     spec = SCENES[scene]
     objs = names["object_names"]
     si, ti = find_object(objs, spec.source), find_object(objs, spec.target)
@@ -82,6 +84,24 @@ def run(scene: int, layouts: list[int], out_dir: Path, device: str) -> None:
     mediapy.write_image(out_dir / f"scene{scene}_layouts.png", np.concatenate(rows, axis=0))
     (out_dir / f"scene{scene}_layouts.json").write_text(json.dumps(report, indent=1))
     env.close()
+
+
+def print_bboxes(env) -> None:
+    """World AABB of every rigid object next to its root position (SceneSpec geometry)."""
+    import isaaclab.sim as sim_utils
+    from pxr import Usd, UsdGeom
+
+    scene = env.unwrapped.scene
+    cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_])
+    for name, obj in scene.rigid_objects.items():
+        regex = obj.cfg.prim_path.replace("{ENV_REGEX_NS}", scene.env_regex_ns)
+        prim = sim_utils.find_first_matching_prim(regex, scene.stage)
+        if prim is None:
+            continue
+        box = cache.ComputeWorldBound(prim).ComputeAlignedRange()
+        lo, hi = [round(float(v), 4) for v in box.GetMin()], [round(float(v), 4) for v in box.GetMax()]
+        root = obj.data.root_pos_w.torch[0].cpu().numpy().round(4).tolist()
+        print("LAYOUT bbox", name, "root", root, "min", lo, "max", hi, flush=True)
 
 
 if __name__ == "__main__":

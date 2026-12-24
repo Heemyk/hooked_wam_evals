@@ -10,7 +10,7 @@ from typing import Literal
 
 import numpy as np
 
-SceneId = Literal[1, 2, 3]  # the scenes DROID env's set_scene() knows; tyro shows them as choices
+SceneId = int  # a key of SCENES: 1-3 = DROID-sim-environments scenes, 101+ = RoboLab ports
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,11 @@ class SceneSpec:
     source_half_height: float  # half the source's height (m): its centre is bottom + this
     target_rim: float  # receptacle's rim minus its root z (m)
     target_half_xy: tuple[float, float]  # inner half-extents of the opening around the root (m)
+    # "in": inside the receptacle's opening, below its rim. "on": resting on the reference's top
+    # (target_rim = its top). "left_of"/"right_of"/"front_of"/"behind": released on the table in a
+    # 45-degree cone on that side of the reference, robot frame (RoboLab's object_left_of etc.).
+    relation: str = "in"
+    usd: str | None = None  # RoboLab scene (assets/robolab/assets/scenes/<usd>.usda); None = scene<id>.usd
 
 
 SCENES: dict[SceneId, SceneSpec] = {
@@ -44,6 +49,23 @@ SCENES: dict[SceneId, SceneSpec] = {
     3: SceneSpec(3, "put the banana in the bin", "banana", "klt",
                  source_bottom=-0.020, source_half_height=0.020, target_rim=0.074, target_half_xy=(0.136, 0.086)),
 }
+
+# RoboLab-120 ports (NVlabs/RoboLab, Apache-2.0, commit 364f1b8): same DROID robot, cameras and
+# light as ours; instructions are RoboLab's "default" wording. Geometry is provisional until the
+# preview job measures each object's bounding box (scripts/preview_layouts.py prints them).
+_ROBOLAB = [
+    (101, "banana_bowl", "Pick up the banana and place it in the bowl", "banana", "bowl", "in"),
+    (102, "rubiks_cube_bowl", "Put the cube in the bowl", "rubiks_cube", "bowl", "in"),
+    (103, "two_bin", "Put the mustard in the left bin", "mustard", "grey_bin_left", "in"),
+    (104, "two_bin", "Put the mustard in the right bin", "mustard", "grey_bin_right", "in"),
+    (105, "rubiks_cube_banana_bowl", "Put the rubiks cube to the left of the bowl", "rubiks_cube", "bowl", "left_of"),
+    (106, "rubiks_cube_banana_bowl_mug_bin", "Put the rubiks cube to the right of the bowl", "rubiks_cube", "bowl", "right_of"),
+    (107, "butter_raisin_box", "Pick up the butter box and place it on top of the raisin box", "butter", "raisin_box", "on"),
+    (108, "bin_condiments", "Put the canned food in the grey bin", "canned_tuna", "grey_bin", "in"),
+]
+for _id, _usd, _ins, _src, _tgt, _rel in _ROBOLAB:
+    SCENES[_id] = SceneSpec(_id, _ins, _src, _tgt, source_bottom=-0.03, source_half_height=0.03,
+                            target_rim=0.04, target_half_xy=(0.07, 0.07), relation=_rel, usd=_usd)
 
 
 # --- Randomised layouts --------------------------------------------------------------------
@@ -149,6 +171,11 @@ MODIFIERS: dict[str, Modifier] = {
     "grasp_right_alt": Modifier("picking it up by the right face", "grasp_left_alt", "grasp_from_left"),
     # Which faces the fingers close on. Baseline grasps already close along the robot's left-right
     # axis (validation episodes: finger yaw ~ 90 deg), so front/back is the informative edit.
+    # Placement-stage edits (2026-12-24): every earlier manner modifier was about the pick; these
+    # target the transport to the receptacle. Metric: place_approach_from_left (+ = the object
+    # arrives from the receptacle's left, robot frame, over the last 10 cm before release).
+    "place_from_left": Modifier("bringing it to the {target} from the left", "place_from_right", "place_approach_from_left"),
+    "place_from_right": Modifier("bringing it to the {target} from the right", "place_from_left", "place_approach_from_left"),
     "grasp_frontback": Modifier("gripping it by its front and back faces", "grasp_leftright", "grasp_fingers_along_x"),
     "grasp_leftright": Modifier("gripping it by its left and right faces", "grasp_frontback", "grasp_fingers_along_x"),
     "gently": Modifier("gently", None, "ee_speed_mean"),
@@ -175,7 +202,10 @@ def compose_instruction(base: str, modifier: str | None, template: str = "{base}
             raise ValueError(f"where-edit {modifier!r} needs {old!r} in the instruction {base!r}")
         head, tail = base.rsplit(old, 1)
         return head + new + tail
-    return template.format(base=base, modifier=modifier_text(modifier))
+    text = modifier_text(modifier)
+    if "{target}" in text:  # the receptacle's name: the instruction's last word (bowl, mug, bin)
+        text = text.replace("{target}", base.rstrip(".").rsplit(" ", 1)[-1])
+    return template.format(base=base, modifier=text)
 
 
 @dataclass(frozen=True)
@@ -249,8 +279,20 @@ def placement_check(spec: SceneSpec, object_names: list[str], object_pos: np.nda
     bottom = src[2] + spec.source_bottom
     depth = float(rim - bottom)
     released = bool(finger < GRIPPER_OPEN_BELOW)
-    ok = released and in_fp and depth > RIM_MARGIN
-    strict = ok and bottom + spec.source_half_height < rim
+    if spec.relation == "in":
+        ok = released and in_fp and depth > RIM_MARGIN
+        strict = ok and bottom + spec.source_half_height < rim
+    elif spec.relation == "on":  # resting on the top surface (within 2 cm of it), inside its outline
+        ok = released and in_fp and -0.02 < -depth < 0.02
+        strict = ok
+    else:  # directional, robot frame: +y = left, +x = front (away from the robot)
+        axis = {"left_of": (0, 1), "right_of": (0, -1), "front_of": (1, 0), "behind": (-1, 0)}[spec.relation]
+        d = src[:2] - tgt[:2]
+        n = float(np.hypot(*d))
+        cos = (d[0] * axis[0] + d[1] * axis[1]) / n if n > 1e-6 else -1.0
+        on_table = bottom < tgt[2] + spec.target_rim - 0.01  # not on top of the reference
+        ok = released and cos > np.cos(np.radians(45)) and on_table and not in_fp
+        strict = ok
     return SuccessCheck(ok, bool(strict), released, in_fp, depth, float(np.hypot(dx, dy)))
 
 

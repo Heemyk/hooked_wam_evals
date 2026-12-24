@@ -16,6 +16,18 @@ Same states as the X6 screen (4 phases of each validation episode), each query a
 
 Recovered noise, true noise and final latents are in the server records (debug.record_path);
 scripts/analyze_inversion.py compares them. Launched by sweep.sbatch for kind = "invert".
+
+mode = "swap" runs X18 (imagined-future donor swap) instead, at strength 5, per (state, seed):
+
+  P          base prompt, seed A; its video stream recorded (clamp=record)
+  Q          base prompt, seed B; recorded                          (the donor: another seed)
+  swapQ      base prompt, seed A, video stream replaced by Q's      -> do actions follow Q?
+  noise      base prompt, seed A, video held at pure noise          -> does the future matter at all?
+  for each modifier m in swap_modifiers:
+    M_m        prompt with m, seed A; recorded                      (the modifier's own chunk)
+    swapM_m    base prompt, seed A, video replaced by M_m's         -> is the video enough to carry m?
+    clampP_m   prompt with m, seed A, video replaced by P's (E3)    -> does m act without its video?
+Analysed by scripts/analyze_swap.py.
 """
 
 from __future__ import annotations
@@ -33,7 +45,7 @@ import tyro
 from screen_modifiers import recorded_obs, screen_states  # same directory
 from sim_evals.policies.dreamzero import derive_seed
 from sim_evals.policies.ws_protocol import RoboArenaWsClient
-from sim_evals.tasks import SCENES
+from sim_evals.tasks import SCENES, compose_instruction
 
 log = logging.getLogger("invert")
 
@@ -47,6 +59,8 @@ class InvertSpec:
     steps: list[int] = field(default_factory=lambda: [16, 32])
     b1_draws: int = 3
     kind: str = "invert"
+    mode: str = "invert"  # "invert" (E6 + B1) or "swap" (X18)
+    swap_modifiers: list[str] = field(default_factory=lambda: ["lift_high", "place_left"])
     description: str = ""
 
     @classmethod
@@ -65,7 +79,18 @@ class Config:
 
 
 def plan(spec: InvertSpec) -> list[tuple[str, float, dict, str]]:
-    """(name, strength, control extras, seed variant) in execution order (stores precede injects)."""
+    """(name, strength, control extras, seed variant) in execution order (stores precede injects).
+    Extras may carry "modifier" (prompt edit) and clamp settings ("clamp", "clamp_tag")."""
+    if spec.mode == "swap":
+        qs = [("P", 5.0, {"clamp": "record", "clamp_tag": "P"}, "base"),
+              ("Q", 5.0, {"clamp": "record", "clamp_tag": "Q"}, "other"),
+              ("swapQ", 5.0, {"clamp": "replay", "clamp_tag": "Q"}, "base"),
+              ("noise", 5.0, {"clamp": "noise"}, "base")]
+        for m in spec.swap_modifiers:
+            qs += [(f"M_{m}", 5.0, {"modifier": m, "clamp": "record", "clamp_tag": f"M_{m}"}, "base"),
+                   (f"swapM_{m}", 5.0, {"clamp": "replay", "clamp_tag": f"M_{m}"}, "base"),
+                   (f"clampP_{m}", 5.0, {"modifier": m, "clamp": "replay", "clamp_tag": "P"}, "base")]
+        return qs
     qs = []
     for s in spec.strengths:
         w = f"w{s:g}"
@@ -121,17 +146,18 @@ def main(cfg: Config) -> None:
                 tag = lambda t: f"{spec.name}/{unit}/w{s:g}/{t}"  # noqa: E731 - unit+strength-scoped tags
                 ctl = {"video_seed": seeds[sv][0], "action_seed": seeds[sv][1], "cfg_scale": s,
                        "record": False, "chunk_index": 0}
-                for k in ("store", "inject"):
+                for k in ("store", "inject", "clamp_tag"):
                     if k in extra:
                         ctl[k] = tag(extra[k])
-                ctl |= {k: v for k, v in extra.items() if k not in ("store", "inject")}
+                ctl |= {k: v for k, v in extra.items() if k not in ("store", "inject", "clamp_tag", "modifier")}
+                prompt = compose_instruction(SCENES[scene].instruction, extra.get("modifier"))
                 tq = time.perf_counter()
-                r = client.infer({**obs, "prompt": SCENES[scene].instruction,
+                r = client.infer({**obs, "prompt": prompt,
                                   "session_id": f"{spec.name}/{key}", "dz_control": ctl})
                 arrays[f"{key}|actions"] = np.asarray(r["actions"], np.float32)
                 d = r["debug"]
                 res.write(json.dumps({"key": key, "unit": unit, "episode": e, "scene": scene, "chunk": chunk,
-                                      "step": step, "seed": sd, "name": name, "cfg_scale": s,
+                                      "step": step, "seed": sd, "name": name, "cfg_scale": s, "prompt": prompt,
                                       "control": {k: v for k, v in ctl.items() if k != "record"},
                                       "record_path": d.get("record_path"), "dit_steps_run": d.get("dit_steps_run"),
                                       "rpc_s": time.perf_counter() - tq}) + "\n")

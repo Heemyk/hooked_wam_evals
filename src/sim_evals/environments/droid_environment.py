@@ -26,6 +26,7 @@ from isaaclab_isaacsim.physics import PhysxCfg
 from .nvidia_droid import NVIDIA_DROID
 
 DATA_PATH = Path(__file__).parent / "../../../assets/"
+ROBOLAB_PATH = DATA_PATH / "robolab"  # infra/kempner/jobs/fetch_robolab.sbatch puts RoboLab here
 
 # Quaternions are xyzw (Isaac Lab >= 3.0).
 
@@ -96,7 +97,21 @@ class SceneCfg(InteractiveSceneCfg):
     )
 
     def dynamic_scene(self, scene_name: str):
-        environment_path = DATA_PATH / f"scene{scene_name}.usd"
+        from sim_evals.tasks import SCENES  # Isaac-free
+
+        spec = SCENES.get(int(scene_name))
+        if spec is not None and spec.usd:
+            # RoboLab scene: objects and fixtures only, so add RoboLab's default background
+            # (home_office HDR dome, intensity 500); the sphere light above is RoboLab's default too.
+            environment_path = ROBOLAB_PATH / "assets" / "scenes" / f"{spec.usd}.usda"
+            hdr = ROBOLAB_PATH / "assets" / "backgrounds" / "default" / "home_office.exr"
+            self.background = AssetBaseCfg(
+                prim_path="/World/background",
+                spawn=sim_utils.DomeLightCfg(texture_file=str(hdr), intensity=500.0,
+                                             visible_in_primary_ray=True, texture_format="latlong"),
+            )
+        else:
+            environment_path = DATA_PATH / f"scene{scene_name}.usd"
         scene = AssetBaseCfg(
                 prim_path="{ENV_REGEX_NS}/scene",
                 spawn = sim_utils.UsdFileCfg(
@@ -108,7 +123,7 @@ class SceneCfg(InteractiveSceneCfg):
         stage = Usd.Stage.Open(
             str(environment_path)
         )
-        scene_prim = stage.GetPrimAtPath("/World")
+        scene_prim = stage.GetDefaultPrim() if stage.HasDefaultPrim() else stage.GetPrimAtPath("/World")
         children = scene_prim.GetChildren()
 
         for child in children:

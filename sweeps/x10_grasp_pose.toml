@@ -2,13 +2,14 @@
 # the arm always ends in a near-vertical grasp (validation: 4-12 deg tilt), which locks the final
 # approach. These prompts name the grasp itself: side vs top (grasp_tilt_deg), from the left vs
 # right side (grasp_from_left), and which faces the fingers close on (grasp_fingers_along_x).
-# Randomised layouts 1-4 (the same placements as x9r), 2 seeds, baseline + neutral at every one.
-# Run with --array=0-7.
+# Randomised layouts 1-4 (the same placements as x9r), seed 0, baseline + neutral at every one:
+# 10 prompts x 3 scenes x 4 layouts = 120 episodes (~24 GPU-h; trimmed 2026-12-24 to save GPU-hours:
+# one seed, no paraphrases, since this is a behaviour screen). Run with --array=0-3.
 name = "x10-grasp-pose"
 description = "Grasp-pose modifiers on randomised layouts: side/top, left/right side, finger faces"
 scenes = [1, 2, 3]
 layouts = [1, 2, 3, 4]
-seeds = 2
+seeds = [0]
 max_steps = 450
 
 [[conditions]]
@@ -30,10 +31,10 @@ modifier = "grasp_left"
 modifier = "grasp_right"
 
 [[conditions]]
-modifier = "grasp_left_alt"
+modifier = "place_from_left"
 
 [[conditions]]
-modifier = "grasp_right_alt"
+modifier = "place_from_right"
 
 [[conditions]]
 modifier = "grasp_frontback"

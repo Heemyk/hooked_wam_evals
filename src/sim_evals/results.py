@@ -20,7 +20,8 @@ NO_MODIFIER = "none"
 # Shown in summaries, in this order. Each modifier's own metric is tasks.MODIFIERS[m].metric.
 METRICS = ("time_to_success_s", "grasp_attempts", "lift_peak_obj_dz", "approach_lateral_dev_m", "approach_side_m",
            "cmd_joint_step_mean", "ee_speed_mean", "jerk_sq_integral", "final_depth_m", "grasp_tilt_deg",
-           "grasp_from_left", "grasp_fingers_along_x", "place_offset_y_m")
+           "grasp_from_left", "grasp_fingers_along_x", "place_approach_from_left",
+           "place_offset_y_m")
 
 
 def condition_of(cell: dict) -> dict:
@@ -52,6 +53,8 @@ def spec_total(sp: dict) -> int:
     ~4 states per episode) from a sweep.json / screen_spec.json."""
     if sp.get("kind") == "check":
         return 1
+    if sp.get("kind") == "invert" and sp.get("mode") == "swap":  # X18 queries
+        return (4 + 3 * len(sp["swap_modifiers"])) * len(sp["episodes"]) * 4 * sp["seeds"]
     if sp.get("kind") == "invert":  # queries
         per = len(sp["strengths"]) * (2 + 5 * len(sp["steps"])) + 2 * sp["b1_draws"]
         return per * len(sp["episodes"]) * 4 * sp["seeds"]

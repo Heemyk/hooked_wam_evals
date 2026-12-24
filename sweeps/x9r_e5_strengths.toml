@@ -3,12 +3,12 @@
 # neutral controls, so every comparison is paired within one start placement. Odd layouts put the
 # object left of the receptacle, even ones right. Modifier in the prompt from step 0. Activations
 # on every 3rd chunk.
-# Strength transfer (train probes at 5, test at 1 and 7), on layouts 1-4, seed 0: the same
-# placements and seed as x9r-e5-prompts, which holds the strength-5 runs. Run with --array=0-3.
+# Strength transfer (train probes at 5, test at 1 and 7), on layouts 1-2, seed 0: the same
+# placements and seed as x9r-e5-prompts, which holds the strength-5 runs. Run with --array=0-1. (Trimmed from layouts 1-4 on 2026-12-24 to save GPU-hours.)
 name = "x9r-e5-strengths"
-description = "E5 strength transfer: 6 prompts at strengths 1 and 7 (+ none at 5), layouts 1-4, seed 0"
+description = "E5 strength transfer: 6 prompts at strengths 1 and 7 (+ none at 5), layouts 1-2, seed 0"
 scenes = [1, 2, 3]
-layouts = [1, 2, 3, 4]
+layouts = [1, 2]
 seeds = [0]
 max_steps = 450
 record_every = 3

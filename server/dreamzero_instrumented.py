@@ -87,6 +87,9 @@ class ClampMode(enum.IntEnum):
     none = 0
     record = 1  # store this query's video latents at each denoising timestep under clamp_tag
     replay = 2  # feed the latents stored under clamp_tag instead of this query's own video latents
+    # X18 control (Fast-WAM): every denoising pass sees the video as the initial noise at the first
+    # (highest-noise) timestep, so the imagined future carries no information; actions denoise as usual.
+    noise = 3
 
 
 class Sampler(enum.IntEnum):
@@ -129,8 +132,8 @@ class ChunkControl:
     inject_key: int = 0
 
     def __post_init__(self) -> None:
-        if (self.clamp == ClampMode.none) != (self.clamp_key == 0):
-            raise ValueError(f"clamp={self.clamp.name} needs a clamp_tag exactly when clamping")
+        if (self.clamp in (ClampMode.record, ClampMode.replay)) != (self.clamp_key != 0):
+            raise ValueError(f"clamp={self.clamp.name}: record/replay need a clamp_tag, other modes none")
         if self.mod_w is not None and self.clamp != ClampMode.none:
             raise ValueError("E4 (mod_w) and video clamping can't be combined")
         if self.sampler == Sampler.euler_inverse and not self.inject_key:
@@ -322,6 +325,7 @@ class Instrumenter:
         self.ctl = ChunkControl()
         self.action_preds: list[tuple[torch.Tensor, torch.Tensor]] = []  # (cond, negative) per DiT step
         self.clamp_misses = 0  # replay steps whose timestep the reference never computed (DiT cache)
+        self.noise_video_input = None  # ClampMode.noise: (video latents, timestep) of the first pass
         self.noise: dict[str, torch.Tensor] = {}
         self.split: tuple[int, int] | None = None  # (n_video, n_action)
         self.in_denoise = False
@@ -516,7 +520,12 @@ class Instrumenter:
         t = kw["timestep"]
         self.timesteps.append(float(t.flatten()[0]))
         denoising = kw["action"] is not None  # vs. the KV-cache refresh passes over clean frames
-        if denoising and self.ctl.clamp != ClampMode.none:
+        if denoising and self.ctl.clamp == ClampMode.noise:
+            if self.noise_video_input is None:
+                self.noise_video_input = (kw["noisy_input"].detach().clone(), t.detach().clone())
+            else:
+                kw["noisy_input"], kw["timestep"] = self.noise_video_input
+        elif denoising and self.ctl.clamp != ClampMode.none:
             tkey = int(t.flatten()[0])
             if self.ctl.clamp == ClampMode.record:
                 ref = self.clamp_store.setdefault(self.ctl.clamp_key, {})
