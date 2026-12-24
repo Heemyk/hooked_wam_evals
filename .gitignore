@@ -185,3 +185,19 @@ infra/.sim_box
 smoke_out/
 thesis.txt
 smoke_out.log
+
+# Claude Code: commit project skills, not worktrees or local settings
+.claude/worktrees/
+.claude/settings.local.json
+.sync_info.json
+
+# Local-only and large files: never commit (see .claude/skills/commit/SKILL.md)
+.worktrees/
+.env
+.env.*
+*.sif
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+.DS_Store
