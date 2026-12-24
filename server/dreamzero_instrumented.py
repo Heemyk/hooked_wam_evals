@@ -115,7 +115,7 @@ class ChunkControl:
     cfg_scale: float | None = None
     clamp: ClampMode = ClampMode.none
     clamp_key: int = 0  # tag_key(clamp_tag); required unless clamp == none
-    # Session branching (UNTESTED on GPU as of 2026-12-22): restore the session state saved under
+    # Session branching (used by the clamp arm; checked in X4c): restore the session state saved under
     # restore_key before this query, and/or save it under snapshot_key after this query. Lets
     # several conditions continue from one shared episode history.
     snapshot_key: int = 0
@@ -181,7 +181,7 @@ HEAD_SESSION_STATE = ("kv_cache1", "kv_cache_neg", "crossattn_cache", "crossattn
                       "current_start_frame", "language", "skip_countdown")
 # Rank-0 wrapper attributes that carry one session's history (ARDroidRoboarenaPolicy)
 WRAPPER_SESSION_STATE = ("_frame_buffers", "_call_count", "_is_first_call", "_msg_index", "chunk_counter")
-MAX_SNAPSHOTS = 2  # KV caches are GBs each; snapshots live in host RAM
+MAX_SNAPSHOTS = 3  # KV caches are GBs each; snapshots live in host RAM. The clamp arm keeps 2 chains
 
 
 def _copy_tree(x, device: str | torch.device | None):
@@ -326,6 +326,7 @@ class Instrumenter:
         self.ctl = ChunkControl()
         self.action_preds: list[tuple[torch.Tensor, torch.Tensor]] = []  # (cond, negative) per DiT step
         self.clamp_misses = 0  # replay steps whose timestep the reference never computed (DiT cache)
+        self.history_reset = False  # a restored session was reset by upstream (its prompt differed)
         self.noise_video_input = None  # ClampMode.noise: (video latents, timestep) of the first pass
         self.noise: dict[str, torch.Tensor] = {}
         self.split: tuple[int, int] | None = None  # (n_video, n_action)
@@ -376,8 +377,10 @@ class Instrumenter:
             self.video_seed, self.action_seed = ctl.video_seed, ctl.action_seed
             # every rank combines both branches' predictions itself, so every rank sets the strength
             self.ah.cfg_scale = self.default_cfg if ctl.cfg_scale is None else ctl.cfg_scale
+            lang_in = None
             if ctl.restore_key:  # every rank holds its own caches, so every rank restores
                 self.restore_head(ctl.restore_key)
+                lang_in = self.ah.language
             saved = (self.ah.num_inference_steps, self.ah.dit_step_mask, self.ah.dynamic_cache_schedule)
             if ctl.sampler != Sampler.production:  # E6: every step runs the model, no velocity reuse
                 n = ctl.n_steps or self.ah.num_inference_steps
@@ -387,6 +390,11 @@ class Instrumenter:
                 out = orig(batch, *a, **kw)
             finally:
                 self.ah.num_inference_steps, self.ah.dit_step_mask, self.ah.dynamic_cache_schedule = saved
+            # Upstream drops the history (current_start_frame = 0, fresh caches) when the prompt differs
+            # from the one the restored state was built with: the query then ignores the snapshot.
+            if torch.is_tensor(lang_in) and torch.is_tensor(self.ah.language):
+                self.history_reset = not (lang_in.shape == self.ah.language.shape
+                                          and torch.equal(lang_in.to(self.ah.language.device), self.ah.language))
             if ctl.store_key:  # every rank ran the same loop, so every rank keeps its own copy
                 self.latent_store[ctl.store_key] = dict(self.final)
                 self.latent_store.move_to_end(ctl.store_key)
@@ -477,6 +485,7 @@ class Instrumenter:
         device = next(self.ah.model.parameters()).device
         for k, v in self.snapshots[key].items():
             setattr(self.ah, k, _copy_tree(v, device if _tensor_device(v) is not None else None))
+        self.mod_kv = self.mod_ca = None  # E4's branch history isn't snapshotted: E4 can't follow a restore
 
     # -- patches -------------------------------------------------------------
     def _generate_noise(self, shape, seed=None, device="cpu", dtype=torch.float16):
@@ -525,7 +534,7 @@ class Instrumenter:
             if self.noise_video_input is None:
                 self.noise_video_input = (kw["noisy_input"].detach().clone(), t.detach().clone())
             else:
-                kw["noisy_input"], kw["timestep"] = self.noise_video_input
+                kw["noisy_input"], kw["timestep"] = (x.clone() for x in self.noise_video_input)  # copies: the store stays pristine
         elif denoising and self.ctl.clamp != ClampMode.none:
             tkey = int(t.flatten()[0])
             if self.ctl.clamp == ClampMode.record:
@@ -537,7 +546,7 @@ class Instrumenter:
             elif (ref_latents := self.clamp_store[self.ctl.clamp_key].get(tkey)) is None:
                 self.clamp_misses += 1  # reference skipped this step (DiT cache): use own latents
             else:
-                kw["noisy_input"] = ref_latents
+                kw["noisy_input"] = ref_latents.clone()  # a copy, so a reference can be replayed again
         self.in_denoise = True
         try:
             out = self._orig_run(**kw)
@@ -596,6 +605,7 @@ class Instrumenter:
         out["cfg_scale"] = np.float32(self.ah.cfg_scale)
         out["clamp_mode"] = np.int64(self.ctl.clamp)
         out["clamp_misses"] = np.int64(self.clamp_misses)
+        out["history_reset"] = np.int64(self.history_reset)
         out["mod_w"] = np.float32(np.nan if self.ctl.mod_w is None else self.ctl.mod_w)
         out["mod_actions"] = np.int64(self.ctl.mod_actions)
         out["sampler"] = np.int64(self.ctl.sampler)
@@ -668,10 +678,24 @@ class InstrumentedPolicy(ARDroidRoboarenaPolicy):
         control = ChunkControl.from_request(ctl)
         self._pending_control = control.encode()
         self._pending_mod_prompt = str(ctl.get("mod_prompt") or "")
+        # Refuse a bad control here, before super().infer broadcasts it: a raise inside the forward
+        # happens on every rank and the non-zero ranks' worker loop exits for good.
+        inst = self.inst
+        if control.clamp == ClampMode.replay and control.clamp_key not in inst.clamp_store:
+            raise ValueError("clamp=replay but no reference recorded under this clamp_tag on this boot")
+        if control.restore_key and (control.restore_key not in self.wrapper_snapshots
+                                    or control.restore_key not in inst.snapshots):
+            raise ValueError("restore requested but no snapshot under this tag on this boot")
+        if control.inject_key and control.inject_key not in inst.latent_store:
+            raise ValueError("inject requested but no latents stored under this tag on this boot")
+        if control.mod_w is not None:
+            s = inst.default_cfg if control.cfg_scale is None else control.cfg_scale
+            if not s:
+                raise ValueError("E4 needs a nonzero guidance strength")
+            if control.restore_key:
+                raise ValueError("E4 can't follow a restore (its branch history isn't snapshotted)")
         self.inst.begin_chunk(None, None, bool(ctl.get("record", True)))
         if control.restore_key:  # continue the snapshotted history under this (new) session id
-            if control.restore_key not in self.wrapper_snapshots:
-                raise ValueError("restore requested but no snapshot under this tag on this boot")
             for k, v in self.wrapper_snapshots[control.restore_key].items():
                 setattr(self, k, copy.deepcopy(v))
             self._current_session_id = sid  # so super().infer doesn't treat it as a new session
@@ -711,10 +735,13 @@ class InstrumentedPolicy(ARDroidRoboarenaPolicy):
                 "split_video_action": rec["split_video_action"].tolist(),
                 "video_seed": int(rec["video_seed"]), "action_seed": int(rec["action_seed"]),
                 "cfg_scale": float(rec["cfg_scale"]), "clamp": ClampMode(int(rec["clamp_mode"])).name,
-                "clamp_misses": int(rec["clamp_misses"]),
+                "clamp_misses": int(rec["clamp_misses"]), "history_reset": bool(rec["history_reset"]),
                 "mod_w": None if control.mod_w is None else control.mod_w,
                 "mod_actions": control.mod_actions,
+                # |v_{l+mod} - v_l| / |v_l - v_neg|; the push applied relative to the guidance term is (w/s) times this
                 "e4_mod_text_ratio": float(np.mean(rec["e4_mod_text_ratio"])) if "e4_mod_text_ratio" in rec else None,
+                "e4_push_ratio": (float(np.mean(rec["e4_mod_text_ratio"])) * control.mod_w / float(rec["cfg_scale"])
+                                  if "e4_mod_text_ratio" in rec and float(rec["cfg_scale"]) else None),
                 "action_cond_neg_gap": action_gap(rec),
             },
         }
