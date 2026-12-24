@@ -40,6 +40,8 @@ class ChunkEvent:
     # Client-side breakdown in seconds: obs_s (GPU->CPU copy of sim cameras), plus whatever
     # the policy's _query reports (DreamZero: prep_s = resize, rpc_s = send -> reply).
     timing: dict[str, float] = field(default_factory=dict)
+    # Non-image inputs exactly as sent (DreamZero: joint_position, gripper_position)
+    request_state: dict[str, np.ndarray] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,7 @@ class QueryResult:
     control: dict[str, Any] = field(default_factory=dict)  # what we asked of the server (e.g. seeds)
     debug: dict[str, Any] = field(default_factory=dict)  # what the server reported back
     timing: dict[str, float] = field(default_factory=dict)  # client-side phases, seconds
+    request_state: dict[str, np.ndarray] = field(default_factory=dict)  # non-image inputs as sent
 
 
 @dataclass
@@ -78,8 +81,17 @@ class ChunkedPolicy(abc.ABC):
     def close(self) -> None:
         """Release the server connection."""
 
-    def _on_reset(self, episode_seed: int) -> None:  # noqa: B027
+    def _on_reset(self, episode_seed: int, variant: int, base_instruction: str | None) -> None:  # noqa: B027
         pass
+
+    @property
+    def n_variants(self) -> int:
+        """Policy settings to run per episode seed (e.g. guidance strengths), paired on the seed."""
+        return 1
+
+    def variant_info(self, variant: int) -> dict:
+        """What variant `variant` sets, recorded in each episode's meta.json."""
+        return {}
 
     @property
     def metadata(self) -> dict:
@@ -95,9 +107,13 @@ class ChunkedPolicy(abc.ABC):
     def chunk_index(self) -> int:
         return self._chunk_index
 
-    def reset(self, episode_seed: int) -> None:
+    def reset(self, episode_seed: int, variant: int = 0, base_instruction: str | None = None) -> None:
+        """`base_instruction`: the scene's unmodified instruction, for variants that also query
+        with it (video clamping, modifier-only guidance)."""
+        if not 0 <= variant < self.n_variants:
+            raise ValueError(f"variant {variant} not in [0, {self.n_variants})")
         self._chunk, self._k, self._chunk_index, self._step = None, 0, -1, 0
-        self._on_reset(episode_seed)
+        self._on_reset(episode_seed, variant, base_instruction)
 
     def step(self, obs: dict, instruction: str) -> StepOutput:
         event = None
@@ -114,7 +130,7 @@ class ChunkedPolicy(abc.ABC):
             self._chunk, self._k = chunk, 0
             event = ChunkEvent(self._step, self._chunk_index, instruction, chunk.astype(np.float32),
                                q.request_images, latency, q.control, q.debug,
-                               {"obs_s": t1 - t0, **q.timing})
+                               {"obs_s": t1 - t0, **q.timing}, q.request_state)
         a = np.array(self._chunk[self._k], dtype=np.float32)
         if self.binarize_gripper:
             a[-1] = 1.0 if a[-1] > 0.5 else 0.0
