@@ -152,18 +152,32 @@ inverse from the forward trajectory's latent at the last nonzero sigma, with 2 f
 iterations, raises the video-noise cosine above 0.7 and brings the round trip under 0.3 seed
 spreads at strength 5. *Wrong if:* cosine < 0.3. Test: X11b (only if needed).
 
-## Metrics (as of 2026-12-23)
+## Metrics (as of 2026-12-24)
 
 Defined in `src/sim_evals/features.py`, validated against videos of the three validation episodes.
 - **Success** (`src/sim_evals/tasks.py`): the object is released (gripper open), inside the
-  receptacle's opening, and its bottom is at least 0.5 cm below the rim, held for 1 s. `success_strict`
-  also needs the object's centre below the rim. First success step = start of the first such 1 s.
+  receptacle's opening (checked in the receptacle's frame at that step, so a bin pushed round is
+  followed), and its bottom is at least 0.5 cm below the rim, **held for 1 s at some point**.
+  `success_strict` also needs the object's centre below the rim. First success step = start of the
+  first such 1 s. `success_final` = the check passes on the last state. **Until 2026-12-24 the
+  reported success was `success_final`**; the policy sometimes re-grasps the object after placing
+  it, so that undercounted placements (PR #1 review: 18 + 2 of 94 cells of X9r differ). Directional
+  relations (RoboLab "left of the bowl") also need the object to have moved 5 cm; RoboLab scenes
+  carry `geometry_provisional` until their bounding boxes are measured.
 - **Lift height**: highest the object rises while carried, above its height at grasp.
-- **Approach side**: sideways deviation of the fingertip point's path from the straight line to
-  the object; positive = left of the direction of travel. Also which side of the object the last
-  10 cm come from.
+- **Approach side**: deviation of the fingertip point's path from the straight line to the
+  object, its robot-frame y component (+ = towards the robot's left). Until 2026-12-24 it was "left
+  of the direction of travel", which flips sign when the object is behind the start (4 of 24
+  random layouts). `approach_baseline_m` / `approach_travel_deg` give that line's length and
+  heading; under 10 cm (`approach_baseline_short`) or along y the lateral metric means little.
+  Also which side of the object the last 10 cm come from (robot-frame y).
+- **Placement side**: where the object enters the 10 cm zone around the receptacle (first 5
+  steps of its first entry). Until 2026-12-24 it averaged from entry to release, so hovering and
+  lowering dominated, and a re-entry could pick wrong samples.
 - **Speed**: mean commanded joint step per control tick. The arm tracks commanded joint positions,
-  so the model can only change speed by spacing its waypoints differently; this measures exactly that.
+  so the model can only change speed by spacing its waypoints differently; this measures exactly
+  that. `*_active_mean` versions stop at the carry release, so idle time after an early finish
+  doesn't make an episode look slower.
 
 ## Runs
 
