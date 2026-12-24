@@ -9,7 +9,9 @@ Pure numpy; runs anywhere (no Isaac). Each manner modifier has a metric built to
 Metrics (SI units; NaN when a phase never happens, so CSV columns stay numeric):
 
   Lift height ("lifting it high" / "keeping it low")
+    grasp_attempts       times the gripper closed (missed grasps are reopened and retried)
     lift_peak_obj_dz     highest the object rises during transport, above its height at grasp
+                         (transport = the gripper-closed interval in which the object rises most)
     lift_mean_obj_dz     mean object height during transport, above its height at grasp
     lift_peak_ee_dz      highest the gripper rises during transport, above its height at grasp
   Approach side ("from the left" / "from the right"), on the tool centre point (between the fingers)
@@ -84,6 +86,25 @@ def phases(grip_cmd: np.ndarray) -> tuple[int | None, int | None]:
     return g, (g + int(opens[0]) if len(opens) else None)
 
 
+def closed_intervals(grip_cmd: np.ndarray) -> list[tuple[int, int | None]]:
+    """Every (close, open) pair of the executed gripper command; open is None if never reopened."""
+    c = (grip_cmd > 0.5).astype(int)
+    on = np.flatnonzero(np.diff(np.r_[0, c]) == 1)
+    off = np.flatnonzero(np.diff(np.r_[c, 0]) == -1) + 1
+    return [(int(a), int(b) if b < len(c) else None) for a, b in zip(on, off)]
+
+
+def carry_phase(grip_cmd: np.ndarray, obj_z: np.ndarray) -> tuple[int | None, int | None, int]:
+    """(grasp, release, attempts) for the carry: the closed interval in which the object rises
+    most (missed grasps that were reopened don't count). If it never rises 1 cm, the last one."""
+    iv = closed_intervals(grip_cmd)
+    if not iv:
+        return None, None, 0
+    rise = [obj_z[a:(b if b is not None else len(obj_z))].max() - obj_z[a] for a, b in iv]
+    k = int(np.argmax(rise)) if max(rise) > 0.01 else len(iv) - 1
+    return iv[k][0], iv[k][1], len(iv)
+
+
 def episode_features(ep_dir: Path, segment_start: int = 0) -> Features:
     """Features over steps [segment_start, end). Pass meta's ``modifier_from_step`` to measure
     only the steered segment of a mid-episode steer (it is 0 for unsteered episodes)."""
@@ -126,7 +147,8 @@ def episode_features(ep_dir: Path, segment_start: int = 0) -> Features:
         f["first_success_step"] = int(f["first_success_step"]) - st
     f["time_to_success_s"] = f["first_success_step"] * DT if f["first_success_step"] >= 0 else NAN
 
-    g, r = phases(act[:, -1])
+    g, r, attempts = carry_phase(act[:, -1], src[:, 2])
+    f["grasp_attempts"] = attempts
     f["time_to_grasp_s"] = g * DT if g is not None else NAN
     f["time_to_release_s"] = r * DT if r is not None else NAN
 

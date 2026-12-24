@@ -38,7 +38,8 @@ untested; it needs a modifier that works (lift height or approach side are the c
 velocity moves the modifier's metric monotonically with w, before success collapses.
 *Wrong if:* the metric is not monotone in w over the range where success stays within 10 points
 of baseline, or success falls by more than 10 points before the metric moves 0.5 SD.
-*Evidence (X6, open loop):* monotone for "lift high" in carry height and partly for approach side, but small per chunk; closed loop pending (X8).
+*Evidence (X6, open loop):* monotone for "lift high" in carry height and partly for approach side, but small per chunk.
+*Evidence (X8, closed loop):* fails. No directional effect for w ≤ 10; lift high +6 to 8 cm only at w = 15, where success is 3/15.
 *Note:* w = 5 is the same as simply writing the modifier into the prompt (at strength 5), so w
 must be sampled densely in single digits around 5 and then further out (e.g. 10–25), plus negative
 w (which should push the opposite way, the same as the opposite modifier).
@@ -65,17 +66,63 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
 
 ## Runs
 
-### X8: E4 closed loop (2026-12-23) — running (stage 1: seeds 0–4)
-- **Question:** in closed loop, does modifier-only guidance on the imagined video move each
-  modifier's own behaviour metric in its own direction, growing with w, before success collapses?
-  (H4, H5.) Open loop (X6) found small per-chunk effects; 55 chunks per episode may compound them.
-- **What runs:** `sweeps/x8_e4_closed_loop.toml`, job 4706345 (8 tasks × 2 RTX). 3 scenes × 5
-  seeds × 23 conditions = 345 full episodes: base (no modifier, strength 5); lift_high, keep_low,
-  from_left, from_right at w = 3, 5, 7, 10, 15 (video only); neutral "now" at w = 5, 15.
-  About 65 GPU-hours. Then extend to 10 seeds if effects are borderline.
-- **Read-out:** per condition vs base, paired by (scene, seed): success rate; lift_peak_obj_dz
-  for lift; approach_lateral_dev_m and approach_side_m for side. Check direction (high vs low,
-  left vs right), monotonicity in w, and compare with neutral at the same w.
+### X8: E4 closed loop (2026-12-23) — done (stage 1: seeds 0–4); stage 2 not worth running as is
+- **Question (H4, H5):** in closed loop, does modifier-only guidance on the imagined video move
+  each modifier's own behaviour metric in its own direction, growing with w, before success
+  collapses?
+- **What ran:** `sweeps/x8_e4_closed_loop.toml`, job 4706345 (8 tasks × 2 RTX, 4.5 h, ~70 GPU-h).
+  3 scenes × 5 seeds × 23 conditions = 345 full episodes, paired by (scene, seed) with this run's
+  own baseline. Features recomputed after the lift fix below (jobs 4796834, 4796854).
+- **Metric bug found and fixed while reading this (also affects E1):** lift and approach were
+  measured from the *first* gripper close. Missed grasps are common (baseline: 2.7 closes per
+  episode), so after a miss the lift read 0 cm even in placed episodes. Now the carry is the
+  gripper-closed interval in which the object rises most (`features.carry_phase`), and
+  `grasp_attempts` is reported. Baseline lift went from 9.6 to 14.6 cm; every episode lifted.
+- **Results (Δ = paired difference from baseline; ± = s.e.; 15 pairs per cell):**
+
+  | condition | w=3 | w=5 | w=7 | w=10 | w=15 |
+  |---|---|---|---|---|---|
+  | placed, baseline 12/15 | | | | | |
+  | lift high | 14 | 14 | 10 | 9 | **3** |
+  | keep low | 11 | 10 | 9 | **3** | **0** |
+  | from left | 12 | 13 | 12 | 12 | 11 |
+  | from right | 11 | 11 | 9 | 13 | 7 |
+  | neutral "now" | | 13 | | | 13 |
+  | Δ lift (cm) | | | | | |
+  | lift high | +1.7±0.5 | +2.5±0.8 | +2.0±0.5 | +2.9±1.0 | **+7.8±2.1** |
+  | keep low | +1.0±0.5 | +1.7±0.5 | +3.1±1.4 | +2.2±1.9 | +1.1±1.6 |
+  | neutral | | +1.4±0.6 | | | −0.1±1.6 |
+
+  - **Lift:** every E4 condition, neutral included, raises the lift by about 1.5 cm (generic).
+    Head to head, "lift high" minus "keep low" at the same seed and w: +0.7, +0.9, −1.1, +1.2
+    cm for w = 3–10 (pooled +0.4 ± 0.6 cm), and **+6.0 ± 2.6 cm only at w = 15**, where success
+    has fallen to 3/15. "Keep low" never lowers the carry.
+  - **Approach side: null.** "From the left" minus "from the right", pooled over all w: lateral
+    +0.0 ± 0.1 cm, final-approach side +0.1 ± 0.1 cm (75 pairs). Both drift slightly the same
+    way, as neutral does.
+  - **Success:** "keep low" collapses first (3/15 at w = 10, 0/15 at 15, ~5 grasp attempts per
+    episode); "lift high" falls to 3/15 at 15; side modifiers hold up better; **neutral at
+    w = 15 keeps 13/15.** Caveat: "now" is close to the base prompt, so its third-branch push
+    is smaller (X6: half the action change at w = 25). The collapse may be a matter of push
+    size, not meaning. The logged E4 ratio per condition can separate the two (not yet checked).
+- **Reading:**
+  - H4 **fails** for these modifiers by its own criterion. Within the working range (w ≤ 10) no
+    modifier moves its metric in its own direction beyond the generic E4 effect. The only
+    directional effect (lift high, +6 to 8 cm) appears at w = 15, after success has fallen by
+    60 points.
+  - H5 **fails** for approach side in closed loop; for lift it holds only at w = 15.
+  - Consistent with X6: manner modifiers barely move a single planned chunk; closed loop did not
+    compound them. Language acts through the video (X6 clamping), but these manner phrases don't
+    change the imagined video in a way the actions follow.
+- **Trust:** paired within one run, 15 pairs per cell, metrics checked by hand on episodes
+  (lift values now match the videos' carries). Weak points: 5 seeds; render noise; the
+  "lifted" filter is trivially met now.
+- **What next (decision for the user):** more seeds won't rescue a pooled 0.0 ± 0.1 cm. Options:
+  (a) modifiers about *where* rather than *how* (goal location, e.g. "on the left side of the
+  bowl", or which object), which the imagined video must depict and X1's alternative-goal
+  prompt moved strongly; (b) E4 on video + actions (X6: much larger per-chunk effects, but for
+  speed they were not directional); (c) E3 clamp test (H3) on lift high at w = 15, the only
+  directional effect we have, accepting the low success.
 
 ### X5: E1 closed loop, guidance strength (2026-12-23) — done
 - **Question (H1):** does guidance strength change closed-loop behaviour?
@@ -95,6 +142,7 @@ Defined in `src/sim_evals/features.py`, validated against videos of the three va
   the object up and often misses the target), so it is not "the same behaviour, cheaper": probing
   can't run at strength 1. Strengths 3, 5 and 7 are indistinguishable on success with 30
   episodes; 7 is slightly faster (−1.3 s, d = −0.47) and its paths are slightly more direct.
+- **Lift fix (see X8):** E1 features recomputed (job 4796854); success numbers unchanged.
 - **Trust:** placement rule verified on validation videos; 10 seeds per scene. Remaining checks:
   watch a sample of strength-1 failures (dashboard) to confirm the failure labels.
 - **Consequence:** E3's strength-1 arm would compare a broken policy against a working one. It
