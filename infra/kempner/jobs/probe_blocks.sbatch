@@ -14,4 +14,5 @@ PY=(apptainer exec "$IMAGES/sim.sif" "$UV_PROJECT_ENVIRONMENT/bin/python")
 export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK OPENBLAS_NUM_THREADS=$SLURM_CPUS_PER_TASK
 [ -f "$RUNS/$OUT/dataset.npz" ] || "${PY[@]}" scripts/probe_blocks.py extract --sweeps ${SWEEPS//:/ } \
   --out "$RUNS/$OUT" --runs "$RUNS" --workers "$SLURM_CPUS_PER_TASK" --every "${EVERY:-3}"
-"${PY[@]}" scripts/probe_blocks.py fit --out "$RUNS/$OUT"
+# placed is re-read from the cells' current features.json, so a changed success rule needs no re-extract
+"${PY[@]}" scripts/probe_blocks.py fit --out "$RUNS/$OUT" --relabel-runs "$RUNS"
