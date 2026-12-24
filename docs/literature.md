@@ -27,7 +27,7 @@ Read from the arXiv PDFs on 2026-12-24 (main text, with results and ablations) u
 
 ## Language following and steerability in VLAs
 
-### [1] When vision overrides language: counterfactual failures in VLAs, with CAG (Fang et al., CoRL 2026, arXiv 2602.17659)
+### [1] When vision overrides language: evaluating and mitigating counterfactual failures in VLAs, with CAG (Fang, Feng, Jing, Liu, Yang, Wei, Szafir, Ding, CoRL 2026, arXiv 2602.17659)
 
 **What it does.** It names the *counterfactual failure*: under an instruction the scene was not trained on, the VLA executes the scene's well-learned task anyway (a vision shortcut). It builds LIBERO-CF (spatial, object, long-horizon and OOD suites) and two metrics: *grounding* (the gripper touches the instructed object) and *success*. Each is split into Faithful (did the instructed task) and Biased (did the training task instead).
 
@@ -50,7 +50,7 @@ Read from the arXiv PDFs on 2026-12-24 (main text, with results and ablations) u
 3. Action-space CAG for DreamZero: guide the action velocity with (cond − empty-prompt). The server already runs two branches. The actions currently take only the cond velocity, so this is one line in the guidance mix.
 4. Their spatial suite (left/middle/right identical objects) is exactly the probe set E5 needs for "where" modifiers. Our place_left and place_right modifiers are this test in miniature.
 
-### [2] ReSteer: steerability of VLAs via conditional mutual information and self-refinement (RSS 2026, arXiv 2603.17300)
+### [2] ReSteer: quantifying and refining the steerability of multitask robot policies (Chen, Tian, Wang, Joffe, Lin, Chen, Karamcheti, Xu, RSS 2026, arXiv 2603.17300)
 
 **What it does.** Defines *steerability* as following a *new* instruction issued mid-execution from any state, and measures it exhaustively. In one scene, run task i, switch the prompt to task j at sampled timesteps, and repeat 10 times per (state, prompt). The steerability coverage ratio is |states steerable both ways| / |states where either task succeeds|. On LIBERO-Goal every VLA has saturated single-task success (> 90%) but poor steerability: OpenVLA-OFT 0.25, MolmoAct 0.30, π0.5 0.40. Steerability falls the later in the episode the switch happens.
 
@@ -194,7 +194,7 @@ Rollouts stay coherent for more than 20 s. Imagined success rates rank π0.5-DRO
 2. **Cross-attention maps of the object tokens** ("cube", "bowl") are a better probe site for "where" modifiers than pooled block outputs. They give the spatial map of where the model grounds the object in each predicted frame. Recording them needs a server hook on the cross-attention softmax for a few token indices, which is cheap. Proposed as part of E5b.
 3. Early-step-only guidance matches our step-mask findings (the first passes matter most). CVG-style gradient guidance on DreamZero needs backprop through the 14B DiT for 1–3 steps. That is heavy on 2× RTX PRO 6000 but possible with activation checkpointing. A gradient-free alternative is FK/best-of-N on the same classifier (X14).
 
-### [14] REINS: training-free safety alignment of video diffusion models via representation steering (Kundu et al., arXiv 2606.17257)
+### [14] Pulling the REINS: training-free safety alignment of video diffusion models via representation steering (Kundu, Dutta, Bose, Balachandran, Roy-Chowdhury, arXiv 2606.17257)
 
 **What it does.** Finds a single direction in DiT hidden states that separates safe from unsafe generations, and adds it at inference.
 
@@ -335,7 +335,7 @@ Sim-to-real R = 0.96 (ρ = 0.98) with *no* fine-tuning on benchmark data. It rep
 
 ## Noise-space steering (the E6/B1 family)
 
-### [10] DSRL: steering your diffusion policy with latent-space RL (Wagenmaker et al., arXiv 2506.15799)
+### [10] DSRL: steering your diffusion policy with latent space reinforcement learning (Wagenmaker, Nakamoto, Zhang, Park, Yagoub, Nagabandi, Gupta, Levine, arXiv 2506.15799)
 
 *Read earlier this session; notes condensed from that read.*
 
@@ -343,7 +343,7 @@ Sim-to-real R = 0.96 (ρ = 0.98) with *no* fine-tuning on benchmark data. It rep
 
 **Relevance.** DreamZero's action noise is small (24×32, 8 channels used) and actions follow the video. The video noise is 112,640-dimensional. DSRL on action noise should therefore be weak for DreamZero, and B1 tests that premise. LoRN [N2] since confirmed it on DreamZero-14B (see below).
 
-### [11] Flow reversal steering (FRS) (Tang, Chen, Wagenmaker, Finn, Levine, arXiv 2606.13675)
+### [11] Improving robotic generalist policies via flow reversal steering (FRS) (Tang, Chen, Wagenmaker, Finn, Levine, arXiv 2606.13675)
 
 *Read earlier this session; notes condensed.*
 
@@ -377,7 +377,7 @@ It was tested on Ctrl-World/DROID (D = 57,600) and a driving world model. Failur
 2. Its pipeline (noise optimisation, VLM judge, typical-set regulariser) is the gradient version of what LoRN does with RL. For DreamZero, the judge could be Robometer or an E5 probe, and the action-relevant noise is the video noise (see LoRN).
 3. "Stress-testing a WAM's own imagination" is a thesis-relevant evaluation idea. Optimise DreamZero's video noise towards "the cube is dropped", then check whether the *actions* also change: does an imagined failure carry through to the action tokens? This tests the IDM-coupling claim causally.
 
-### [N2] LoRN: low-rank noise steering for generative robot policies (Liu, Anwar et al., NVIDIA, arXiv 2611.23628)
+### [N2] LoRN: low-rank noise steering for generative robot policies (Liu, Anwar, Zhao, Pouya, Chang, NVIDIA, arXiv 2611.23628)
 
 *Not in the thesis bibliography. Found while searching; it should be added. It is the closest published result to B1.*
 
@@ -465,7 +465,7 @@ Proposed as **X18 (imagined-future donor swap on DreamZero)**, the highest-value
   - Testable with our controls. Hold the video stream at high noise (never denoise it, which is Flash-like) or reuse an unrelated stored video latent, while actions denoise normally. If the actions barely change, DreamZero is Fast-WAM-like.
   - This is the control arm of X18. Together the two give a clean 2×2: real vs swapped future, by denoised vs undenoised future.
 
-**ProWAM: progress-conditioned future utilisation for WAMs (Zhu, Yu et al., arXiv 2609.06578).**
+**ProWAM: "Learning to use imagination: progress-conditioned future utilization for world action models" (Zhu, Yu, Li, Ma, Li, Shao, Nie, arXiv 2609.06578).**
 - **Stage-wise analysis.** A joint WAM was compared with an action-only variant whose action stream cannot see future latents. The action-only variant fails more in *search/transit and approach*. In contact, grasp and place, the future helps less and local evidence matters more. Individual future latents also differ in relevance within a stage.
 - **Method.** A self-supervised progress encoder (short-term action–observation plus a long-term Mamba path) gates action→future attention globally and per latent.
 - **Relevance.** This predicts the *same phase structure* we found behaviourally: X6 modifiers act in approach and vanish pre-release, and our steering only moves pre-grasp kinematics.
