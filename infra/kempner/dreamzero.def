@@ -1,0 +1,23 @@
+# DreamZero-DROID policy server: the same recipe as server/modal_app.py's Modal image
+# (python 3.11, upstream at DZ_COMMIT, torch 2.8.0 from the cu129 index, SDPA attention).
+# server/dreamzero_instrumented.py is NOT baked in: jobs run it from the synced repo.
+Bootstrap: docker
+From: python:3.11-slim
+
+%post
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends git ffmpeg libgl1 libglib2.0-0 build-essential libegl1 libxkbcommon0
+    rm -rf /var/lib/apt/lists/*
+    git clone https://github.com/dreamzero0/dreamzero /opt/dreamzero
+    cd /opt/dreamzero && git checkout ab790c198fbce33503358efbbd4187ce9a89adf3
+    pip install --no-cache-dir -e . --extra-index-url https://download.pytorch.org/whl/cu129
+    pip install --no-cache-dir hf_transfer "huggingface_hub[hf_xet]"
+
+%environment
+    export ATTENTION_BACKEND=torch
+    export PYTHONUNBUFFERED=1
+    export HF_HUB_ENABLE_HF_TRANSFER=1
+
+%labels
+    Purpose sim-evals DreamZero-DROID server (dreamzero0/dreamzero@ab790c19)

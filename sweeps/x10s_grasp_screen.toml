@@ -1,0 +1,20 @@
+# X10s: open-loop gate for X10 (grasp-pose and placement-approach wording), 2026-12-24.
+# X18 showed the prompt reaches the actions only through the imagined video, so a wording that
+# doesn't change the planned actions open loop won't change behaviour closed loop. At the X6 states
+# (4 phases of each validation episode), 2 seeds: base (P), other seed (P2), and the 8 X10
+# wordings plus a null edit ("please"). 24 units x 11 queries = 264 queries (~0.55 GPU-h).
+# Prompts are ordered in opposite pairs (1-2, 3-4, 5-6, 7-8); analyze_swap.py reports each
+# prompt's shift from P and the distance between every pair, in seed spreads, by phase.
+# Gate: run X10 closed loop only for pairs whose two wordings differ by >= 0.75 seed spreads and by
+# >= 2x the null edit's shift, at approach or pre-grasp. Run with --array=0-0.
+kind = "invert"
+mode = "prompts"
+name = "x10s-grasp-screen"
+description = "Open-loop gate for X10: grasp-pose and placement-approach wordings vs base and null edit"
+episodes = ["validate/cells/s1-none-w5-seed000", "validate/cells/s2-none-w5-seed000", "validate/cells/s3-none-w5-seed000"]
+seeds = 2
+prompts = ["{base} please",
+           "{base} grasping it from the side", "{base} grasping it from the top",
+           "{base} grasping it from its left side", "{base} grasping it from its right side",
+           "{base} gripping it by its front and back faces", "{base} gripping it by its left and right faces",
+           "{base} bringing it to the {target} from the left", "{base} bringing it to the {target} from the right"]

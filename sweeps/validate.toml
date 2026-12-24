@@ -1,0 +1,9 @@
+# One full-length episode per scene at the default strength, to validate closed loop before the
+# real sweep. Same episode length and stop rule as e1e3_closed_loop. Run with --array=0-2.
+name = "validate"
+scenes = [1, 2, 3]
+cfg_scales = [5.0]
+modifiers = ["none"]
+seeds = 1
+max_steps = 450
+stop_after_success_steps = -1

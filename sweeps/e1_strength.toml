@@ -1,0 +1,12 @@
+# X5 / H1 (docs/experiment_log.md): does guidance strength change closed-loop behaviour?
+# No modifier; strengths 1, 3, 5 (DreamZero's default), 7. 3 scenes x 10 seeds x 4 = 120 episodes.
+# Within a (scene, seed) every strength shares the sim seed and the policy noise (paired).
+# Run with --array=0-7.
+name = "e1-strength"
+description = "H1: guidance strength 1/3/5/7, no modifier, full 30 s episodes"
+scenes = [1, 2, 3]
+seeds = 10
+cfg_scales = [1.0, 3.0, 5.0, 7.0]
+modifiers = ["none"]
+max_steps = 450
+stop_after_success_steps = -1

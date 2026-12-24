@@ -1,0 +1,29 @@
+# Mechanics check for the closed-loop clamp arm and E4's third branch (not an experiment).
+# Must hold exactly (same seed, same session start): none-w5-clamp == none-w5 (clamping to the
+# plan the same prompt would make changes nothing) and none-w5-e4v0 == none-w5 (w = 0 adds
+# nothing). The lift_high rows just have to run. Run with --array=0-0.
+name = "mechanics"
+description = "Exactness checks for clamp arm and E4 branch"
+scenes = [1]
+seeds = 1
+max_steps = 150
+[[conditions]]
+modifier = "none"
+[[conditions]]
+modifier = "none"
+clamp = true
+[[conditions]]
+modifier = "none"
+mod_w = 0.0
+[[conditions]]
+modifier = "lift_high"
+[[conditions]]
+modifier = "lift_high"
+clamp = true
+[[conditions]]
+modifier = "lift_high"
+mod_w = 10.0
+[[conditions]]
+modifier = "lift_high"
+mod_w = 10.0
+mod_target = "both"
