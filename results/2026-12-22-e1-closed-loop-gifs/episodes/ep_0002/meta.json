@@ -1,0 +1,69 @@
+{
+  "episode": 2,
+  "seed": 1,
+  "scene": 1,
+  "names": {
+    "joint_names": [
+      "panda_joint1",
+      "panda_joint2",
+      "panda_joint3",
+      "panda_joint4",
+      "panda_joint5",
+      "panda_joint6",
+      "panda_joint7",
+      "finger_joint",
+      "right_outer_knuckle_joint",
+      "left_inner_finger_joint",
+      "right_inner_finger_joint",
+      "left_inner_finger_knuckle_joint",
+      "right_inner_finger_knuckle_joint"
+    ],
+    "body_names": [
+      "panda_link0",
+      "panda_link1",
+      "panda_link2",
+      "panda_link3",
+      "panda_link4",
+      "panda_link5",
+      "panda_link6",
+      "panda_link7",
+      "panda_link8",
+      "base_link",
+      "left_outer_knuckle",
+      "right_outer_knuckle",
+      "left_outer_finger",
+      "right_outer_finger",
+      "left_inner_finger",
+      "right_inner_finger",
+      "left_inner_knuckle",
+      "right_inner_knuckle"
+    ],
+    "object_names": [
+      "rubiks_cube",
+      "_24_bowl"
+    ]
+  },
+  "schedule": [
+    [
+      0,
+      "put the cube in the bowl"
+    ]
+  ],
+  "modifier": null,
+  "modifier_from_step": 0,
+  "session_id": "4943b104-3ea5-49d5-bc48-6989e7c62993",
+  "n_steps": 149,
+  "wall_time_s": 101.95331645011902,
+  "success": {
+    "success": true,
+    "xy_distance": 0.043584730476140976,
+    "z_delta": 0.0689740926027298
+  },
+  "variant": {
+    "cfg_scale": 5.0
+  },
+  "first_success_step": 119,
+  "instructions": {
+    "0": "put the cube in the bowl"
+  }
+}

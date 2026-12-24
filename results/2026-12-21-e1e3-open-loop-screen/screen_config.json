@@ -1,0 +1,67 @@
+{
+  "episode": "runs/bench-2xh100/20261215-173805/episodes/ep_0000",
+  "host": "r490.modal.host",
+  "port": "43999",
+  "out": "runs/screen-e1e3",
+  "chunks": "(0, 6, 11, 13, 16, 20)",
+  "seeds": "(0, 1, 2, 3, 4)",
+  "alt_instruction": "move the bowl to the left",
+  "slow_modifier": "slower",
+  "record_activations": "True",
+  "conditions": [
+    {
+      "name": "base_w5",
+      "prompt": "put the cube in the bowl",
+      "cfg_scale": 5.0,
+      "clamp": "record"
+    },
+    {
+      "name": "base_w1",
+      "prompt": "put the cube in the bowl",
+      "cfg_scale": 1.0,
+      "clamp": "none"
+    },
+    {
+      "name": "base_w3",
+      "prompt": "put the cube in the bowl",
+      "cfg_scale": 3.0,
+      "clamp": "none"
+    },
+    {
+      "name": "base_w7",
+      "prompt": "put the cube in the bowl",
+      "cfg_scale": 7.0,
+      "clamp": "none"
+    },
+    {
+      "name": "alt_w5",
+      "prompt": "move the bowl to the left",
+      "cfg_scale": 5.0,
+      "clamp": "none"
+    },
+    {
+      "name": "alt_w5_clamped",
+      "prompt": "move the bowl to the left",
+      "cfg_scale": 5.0,
+      "clamp": "replay"
+    },
+    {
+      "name": "slow_w5",
+      "prompt": "put the cube in the bowl slowly",
+      "cfg_scale": 5.0,
+      "clamp": "none"
+    },
+    {
+      "name": "slow_w1",
+      "prompt": "put the cube in the bowl slowly",
+      "cfg_scale": 1.0,
+      "clamp": "none"
+    },
+    {
+      "name": "slow_w5_clamped",
+      "prompt": "put the cube in the bowl slowly",
+      "cfg_scale": 5.0,
+      "clamp": "replay"
+    }
+  ]
+}

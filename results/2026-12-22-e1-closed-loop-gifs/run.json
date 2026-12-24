@@ -1,0 +1,106 @@
+{
+  "config": {
+    "exp_name": "e1-closed-gif",
+    "out_root": "/home/ubuntu/sim-evals/runs",
+    "scene": 1,
+    "instruction": null,
+    "modifier": null,
+    "modifier_from_step": 0,
+    "modifier_template": "{base} {modifier}",
+    "episodes": 2,
+    "base_seed": 0,
+    "stop_after_success_steps": 30,
+    "max_steps": 240,
+    "policy": "dreamzero",
+    "host": "r495.modal.host",
+    "port": 41007,
+    "path": "",
+    "open_loop_horizon": 8,
+    "instrumented": true,
+    "record_activations": true,
+    "noise": "per_chunk",
+    "fixed_noise_seed": 1140,
+    "cfg_scales": [
+      5.0,
+      1.0
+    ],
+    "headless": true,
+    "device": "cuda:0",
+    "video_scale": 0.5
+  },
+  "git": {
+    "sha": null,
+    "dirty": null
+  },
+  "policy": {
+    "policy": "dreamzero",
+    "uri": "ws://r495.modal.host:41007",
+    "server_metadata": {
+      "image_resolution": [
+        180,
+        320
+      ],
+      "needs_wrist_camera": true,
+      "n_external_cameras": 2,
+      "needs_stereo_camera": false,
+      "needs_session_id": true,
+      "action_space": "joint_position"
+    },
+    "open_loop_horizon": 8,
+    "instrumented": true,
+    "noise": "per_chunk",
+    "fixed_noise_seed": 1140,
+    "cfg_scales": [
+      5.0,
+      1.0
+    ]
+  },
+  "schedule": [
+    [
+      0,
+      "put the cube in the bowl"
+    ]
+  ],
+  "names": {
+    "joint_names": [
+      "panda_joint1",
+      "panda_joint2",
+      "panda_joint3",
+      "panda_joint4",
+      "panda_joint5",
+      "panda_joint6",
+      "panda_joint7",
+      "finger_joint",
+      "right_outer_knuckle_joint",
+      "left_inner_finger_joint",
+      "right_inner_finger_joint",
+      "left_inner_finger_knuckle_joint",
+      "right_inner_finger_knuckle_joint"
+    ],
+    "body_names": [
+      "panda_link0",
+      "panda_link1",
+      "panda_link2",
+      "panda_link3",
+      "panda_link4",
+      "panda_link5",
+      "panda_link6",
+      "panda_link7",
+      "panda_link8",
+      "base_link",
+      "left_outer_knuckle",
+      "right_outer_knuckle",
+      "left_outer_finger",
+      "right_outer_finger",
+      "left_inner_finger",
+      "right_inner_finger",
+      "left_inner_knuckle",
+      "right_inner_knuckle"
+    ],
+    "object_names": [
+      "rubiks_cube",
+      "_24_bowl"
+    ]
+  },
+  "env_max_steps": 450
+}
