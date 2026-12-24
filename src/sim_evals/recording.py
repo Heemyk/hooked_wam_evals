@@ -56,6 +56,10 @@ class EpisodeMeta:
     n_steps: int
     wall_time_s: float
     success: SuccessCheck
+    variant: dict  # policy settings for this episode (ChunkedPolicy.variant_info), {} if none
+    # first step of the first placement that held HOLD_STEPS (1 s) on the pre-action state; -1 = never
+    first_success_step: int
+    layout: dict | None = None  # tasks.Layout fields; None = the authored placement
 
 
 def _jsonable(x: Any) -> Any:
@@ -75,6 +79,7 @@ def _jsonable(x: Any) -> Any:
 
 
 def write_json(path: Path, obj: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(_jsonable(obj), indent=2))
 
 
@@ -133,6 +138,8 @@ class EpisodeRecorder:
                 "action_chunk": np.stack([c.action_chunk for c in self.chunks]),
                 "latency_s": np.array([c.latency_s for c in self.chunks]),
             }
+            for k in self.chunks[0].request_state:  # non-image policy inputs, as state/<name>
+                arrays[f"state/{k}"] = np.stack([c.request_state[k] for c in self.chunks])
             for k in self.chunks[0].timing:  # client-side phases, as timing_<name>
                 arrays[f"timing_{k}"] = np.array([c.timing[k] for c in self.chunks])
             for seed_key in ("video_seed", "action_seed"):  # only policies that set seeds (instrumented DZ)
