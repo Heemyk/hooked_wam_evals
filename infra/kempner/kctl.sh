@@ -41,7 +41,8 @@ case $cmd in
     rsync -az --delete \
       --exclude .venv --exclude assets --exclude runs --exclude dz_logs --exclude checkpoints \
       --exclude __pycache__ --exclude thesis.txt --exclude .git --exclude infra/.sim_box \
-      --exclude .claude/worktrees --exclude '*.mp4' \
+      --exclude .claude/worktrees --exclude .claude/settings.local.json --exclude .worktrees \
+      --exclude '*.mp4' \
       "$ROOT/" "$HOST:$REPO_REMOTE/"
     remote 'ln -sfn "$ASSETS" "$REPO/assets"; echo "synced to $REPO"' ;;
   submit)

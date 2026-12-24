@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the Apptainer images on node-local disk, then copy them to lab storage.
-#   kctl.sh submit build_images [IMAGES="sim dreamzero"]
+#   kctl.sh submit build_images [IMAGES_TO_BUILD="sim dreamzero"]
 #SBATCH --job-name=se-build
 #SBATCH --partition=kempner_cpu
 #SBATCH --cpus-per-task=8

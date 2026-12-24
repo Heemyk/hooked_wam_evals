@@ -1,3 +1,5 @@
+# SUPERSEDED by sweeps/check_controls.toml (scripts/check_controls.py): closed loop cannot test
+# exactness because renders differ between resets. Kept for the record; do not rerun.
 # Mechanics check for the closed-loop clamp arm and E4's third branch (not an experiment).
 # Must hold exactly (same seed, same session start): none-w5-clamp == none-w5 (clamping to the
 # plan the same prompt would make changes nothing) and none-w5-e4v0 == none-w5 (w = 0 adds

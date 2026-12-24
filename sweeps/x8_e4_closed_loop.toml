@@ -4,7 +4,8 @@
 # dropped (X6: "slowly" and "quickly" push the same way). "now" = neutral control: any change.
 # w sampled in single digits around DreamZero's default 5, then 10 and 15. (w = 5 gives the same
 # video guidance as writing the modifier into the prompt; the actions keep the base prompt.)
-# Staged: seeds 0-4 first (~65 GPU-h), then extend to 10 seeds (resumes, keeps done cells).
+# Staged: seeds 0-4 first (~65 GPU-h). More seeds need a new sweep name: write_spec refuses a
+# changed spec in an existing sweep directory.
 # Run with --array=0-7.
 name = "x8-e4-closed-loop"
 description = "E4 modifier-only video guidance, w 3/5/7/10/15; lift height and approach side; neutral control"

@@ -9,6 +9,7 @@
 # cap how many tasks run at once.
 #SBATCH --job-name=se-sweep
 #SBATCH --partition=kempner_rtx
+#SBATCH --exclude=holygpu7c2313  # uncorrectable ECC (2026-12-23); remove when FASRC fixes it
 #SBATCH --gres=gpu:2
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=320G
@@ -19,6 +20,7 @@ source "$SLURM_SUBMIT_DIR/infra/kempner/env.sh"
 : "${SPEC:?pass SPEC=sweeps/<name>.toml}"
 TASK=${SLURM_ARRAY_TASK_ID:-0}
 NAME=$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$REPO/$SPEC")
+: "${NAME:?no double-quoted name = \"...\" line in $SPEC}"
 # the spec's kind picks the client that talks to this task's server
 KIND=$(sed -n 's/^kind *= *"\(.*\)"/\1/p' "$REPO/$SPEC")
 case "$KIND" in
@@ -85,8 +87,17 @@ CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES%%,*} apptainer exec --nv "$IMAGES/si
     --spec "$REPO/$SPEC" --sweep-dir "$SWEEP_DIR" --n-tasks "$N_TASKS" --task "$TASK" \
     --host 127.0.0.1 --port "$PORT" &
 WORKER_PID=$!
+# The server's startup self-check (bit-exact reference actions) decides whether this task's data
+# may be pooled with other runs: record the verdict, and stop the task on a MISMATCH.
+mkdir -p "$SWEEP_DIR/workers"
+( l=""; for _ in $(seq 360); do l=$(grep -m1 "STARTUP CHECK" "$SERVER_LOG" 2>/dev/null) && break; sleep 5; done
+  echo "${l:-no STARTUP CHECK line within 30 min}" > "$SWEEP_DIR/workers/startup-task${TASK}-${SLURM_JOB_ID}.txt"
+  case "$l" in *MISMATCH*) echo "STARTUP CHECK MISMATCH: stopping task $TASK (its data must not be pooled)"; kill $WORKER_PID ;; esac
+) &
+WATCH_PID=$!
 wait $WORKER_PID
 rc=$?
+kill $WATCH_PID 2>/dev/null || true
 set -e
 grep -E "STARTUP CHECK|serving config|Traceback|Error" "$SERVER_LOG" | head -5 || true
 echo "worker exit $rc"
