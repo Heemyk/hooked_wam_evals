@@ -110,6 +110,23 @@ Cost ~$10/h (GPUs + 192 GiB memory), so ~$0.60 per episode.
 Loading: the two ranks load one after another (~137 GiB peak host RAM each), so the container
 needs 192 GiB, not ~280.
 
+## Per-query research controls (`dz_control`, 2026-12-22)
+
+Clients may add a `dz_control` dict to any request. A field that is left out keeps upstream behaviour.
+The fields travel to every rank as `ChunkControl`.
+
+| Field | Effect |
+|---|---|
+| `video_seed`, `action_seed` | Noise seeds for this chunk (default: upstream's 1140). |
+| `cfg_scale` | Guidance strength on the video, including 1 on 2 GPUs. Both passes still run, so the negative action prediction is always logged. |
+| `clamp: record\|replay\|noise`, `clamp_tag` | `record` stores this query's noisy video latents for each denoising step. `replay` feeds the latents stored under the same tag instead, so only the action stream responds to the new inputs (E2/E3). `noise` (no tag) stores the first denoising pass's video input and timestep and feeds them at every later pass, so the video never denoises (the X18 noise control). |
+| `snapshot`, `restore` (tags) | Save the session state after this query, or continue from a saved one under a new session id (branching conditions from one history). **Untested on GPU.** At most 2 snapshots are kept, in host RAM. |
+
+Each record adds `cfg_scale`, `clamp_mode`, `clamp_misses`, and `action_pred_cond` / `action_pred_neg`: the action velocity from each pass, per DiT step, with shape (steps, 24, 32).
+`debug.action_cond_neg_gap` summarises the gap between those two velocities.
+
+Budget option: `modal run --detach server/modal_app.py::serve_1gpu` uses 1× H100. It runs about 3.3 s per query, costs about half as much per hour, and shuts down after 5 min idle. Its startup check matched the 2-GPU hash.
+
 ## Closed loop verified (2026-12-15)
 
 Modal A100 server (`modal run --detach server/modal_app.py::serve`, raw TCP tunnel) +
