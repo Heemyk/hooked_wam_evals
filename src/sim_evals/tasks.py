@@ -66,6 +66,8 @@ _ROBOLAB = [
 for _id, _usd, _ins, _src, _tgt, _rel in _ROBOLAB:
     SCENES[_id] = SceneSpec(_id, _ins, _src, _tgt, source_bottom=-0.03, source_half_height=0.03,
                             target_rim=0.04, target_half_xy=(0.07, 0.07), relation=_rel, usd=_usd)
+# Scenes whose geometry above is a placeholder: their success fields carry geometry_provisional.
+PROVISIONAL_GEOMETRY = {_id for _id, *_ in _ROBOLAB}
 
 
 # --- Randomised layouts --------------------------------------------------------------------
@@ -306,15 +308,32 @@ def first_held(flags: np.ndarray, hold: int = HOLD_STEPS) -> int:
     return -1
 
 
+MIN_SOURCE_MOVE_M = 0.05  # directional relations: the source must have been moved at least this far
+
+
 def score_trajectory(spec: SceneSpec, object_names: list[str], object_pos: np.ndarray,
-                     finger: np.ndarray, target_yaw: float = 0.0) -> dict[str, float | int | bool]:
+                     finger: np.ndarray, target_yaw: float | np.ndarray = 0.0) -> dict[str, float | int | bool]:
     """Placement outcome of a recorded episode (object_pos (T, n, 3), finger (T,)), so success
-    can be recomputed from steps.npz whenever the rule changes."""
-    checks = [placement_check(spec, object_names, p, f, target_yaw) for p, f in zip(object_pos, finger)]
+    can be recomputed from steps.npz whenever the rule changes. `target_yaw`: the receptacle's yaw
+    relative to its authored orientation, one value or one per step (it can be pushed round).
+
+    success: the placement held for HOLD_STEPS (1 s) at some point (first_success_step >= 0).
+    success_final: the check passes on the last state (the policy sometimes re-grasps after
+    placing, so this undercounts placements; it was the reported success before 2026-12-24)."""
+    yaws = np.broadcast_to(np.asarray(target_yaw, dtype=float), (len(object_pos),))
+    checks = [placement_check(spec, object_names, p, f, float(y)) for p, f, y in zip(object_pos, finger, yaws)]
+    ok = np.array([c.success for c in checks])
+    strict = np.array([c.success_strict for c in checks])
+    if spec.relation in ("left_of", "right_of", "front_of", "behind"):
+        si = find_object(object_names, spec.source)
+        moved = np.linalg.norm(object_pos[:, si, :2] - object_pos[0, si, :2], axis=-1) > MIN_SOURCE_MOVE_M
+        ok, strict = ok & moved, strict & moved
     last = checks[-1]
+    first = first_held(ok)
     return {
-        "success": last.success, "success_strict": last.success_strict,
-        "first_success_step": first_held(np.array([c.success for c in checks])),
+        "success": bool(first >= 0), "success_strict": bool(first_held(strict) >= 0),
+        "success_final": bool(ok[-1]), "first_success_step": first,
         "final_depth_m": last.depth, "final_xy_distance_m": last.xy_distance,
         "final_released": last.released, "final_in_footprint": last.in_footprint,
+        "geometry_provisional": spec.scene_id in PROVISIONAL_GEOMETRY,
     }
