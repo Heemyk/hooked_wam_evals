@@ -81,5 +81,23 @@ It is read-only and makes one SSH query a minute.
 |---|---|---|
 | code, images, env, checkpoints, assets | `/n/holylabs/LABS/kempner_ba_lab/Lab/akalam` | persistent (lab quota) |
 | sweep outputs, server logs, SLURM logs, caches | `/n/netscratch/kempner_ba_lab/Lab/akalam` | **purged after 60 days** |
+| archived run outputs (`$RESULTS/runs/<sweep>/`) | `/n/holylabs/LABS/kempner_ba_lab/Lab/akalam/results` | persistent (lab quota) |
 
-Copy results worth keeping into `results/` in the repo or onto lab storage.
+**Archive (since 2026-12-24).** `jobs/archive.sbatch` copies `$RUNS/<sweep>/` (every finished
+episode: three videos, `steps.npz`, `chunks.npz`, `chunks.jsonl`, meta/features, plus the sweep's
+summary and any probe datasets written under `$RUNS`) to `$RESULTS/runs/<sweep>/` with an
+incremental rsync that never deletes, so the archive outlives the netscratch purge.
+`kctl.sh submit sweep ...` queues one automatically for that sweep (`afterany`, so it runs even
+if the sweep fails or is cancelled); run `kctl.sh submit archive [NAMES=a:b]` any time to top up.
+About 27 MB per episode (22 MB of it the policy-input images in `chunks.npz`): the 2026-12-24
+backfill was 12.5 GB / 4,750 files for all sweeps so far; X9r adds ~25 GB. Lab quota is 4 TB for
+the whole lab, so this is fine; tell the user before anything would push past ~200 GB.
+
+**Not archived: `$DZ_LOGS`** (server-side per-chunk records: pooled activations, noise, imagined
+latents; ~11 MB per recorded chunk, hundreds of GB). These expire 60 days after they were written
+(E1/X8 records: late February 2027). Keep what analyses need by archiving derived datasets
+(e.g. `scripts/probe_blocks.py` output, which lives under `$RUNS` and so is archived), or ask the
+user before copying raw records to lab storage.
+
+The laptop copy (`runs/kempner/`, synced by the dashboard) holds only small files and exterior
+videos; lab storage is the durable copy.

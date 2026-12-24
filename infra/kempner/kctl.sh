@@ -10,6 +10,7 @@
 #   infra/kempner/kctl.sh log <jobid> [lines]      # tail of the job's stdout/stderr
 #   infra/kempner/kctl.sh cancel <jobid>...        # scancel (asks first)
 #   infra/kempner/kctl.sh pull <remote path under $SCR or $LAB> <local dir>
+#   (submit sweep also queues jobs/archive.sbatch for that sweep, to copy it to $RESULTS on lab storage)
 #
 # K=V pairs are exported into the job (e.g. IMAGES_TO_BUILD=sim). Extra sbatch args after `--`
 # override the script's #SBATCH lines (e.g. -- --dependency=afterok:123 --time=0-00:30:00).
@@ -54,8 +55,21 @@ case $cmd in
     [ -f "$HERE/jobs/$job.sbatch" ] || { echo "no infra/kempner/jobs/$job.sbatch" >&2; exit 2; }
     # array tasks log as NAME-JOBID_TASK.out, matching squeue's JOBID_TASK ids
     out='%x-%j.out'; [[ " ${extra[*]:-} " == *--array* ]] && out='%x-%A_%a.out'
-    remote "mkdir -p \"\$LOGS\" && cd \"\$REPO\" && sbatch --parsable --account=\"\$KEMPNER_ACCOUNT\" \
-      --output=\"\$LOGS/$out\" --export=$exports ${extra[*]:-} infra/kempner/jobs/$job.sbatch" ;;
+    id=$(remote "mkdir -p \"\$LOGS\" && cd \"\$REPO\" && sbatch --parsable --account=\"\$KEMPNER_ACCOUNT\" \
+      --output=\"\$LOGS/$out\" --export=$exports ${extra[*]:-} infra/kempner/jobs/$job.sbatch")
+    echo "$id"
+    # Every sweep is copied to lab storage when it ends (netscratch purges after 60 days).
+    # Reported on stderr so `id=$(kctl.sh submit sweep ...)` still captures only the sweep's id.
+    spec=$(tr ',' '\n' <<< "$exports" | sed -n 's/^SPEC=//p')
+    if [ "$job" = sweep ] && [ -n "$spec" ] && [ -f "$ROOT/$spec" ]; then
+      name=$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$ROOT/$spec" | head -1)
+      if [ -n "$name" ]; then
+        if aid=$(remote "cd \"\$REPO\" && sbatch --parsable --account=\"\$KEMPNER_ACCOUNT\" \
+            --output=\"\$LOGS/%x-%j.out\" --export=ALL,NAMES=$name --dependency=afterany:${id%%;*} \
+            infra/kempner/jobs/archive.sbatch"); then echo "archive of $name after $id: job $aid" >&2
+        else echo "warning: archive job for $name not queued (run: kctl.sh submit archive NAMES=$name)" >&2; fi
+      fi
+    fi ;;
   status)
     need_master
     remote 'squeue --me -o "%.10i %.14j %.13P %.8T %.10M %.10l %.4D %.12b %R"; echo;

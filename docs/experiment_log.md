@@ -384,6 +384,12 @@ See `docs/plan_e5_e6.md` for the E5/E6/data/environments plan (2026-12-24).
 
 ## Open issues to revisit
 
+- **Data retention (2026-12-24).** Netscratch deletes files 60 days old. All run folders are now
+  archived to lab storage (`$RESULTS/runs/`, jobs/archive.sbatch; every sweep queues one when it
+  ends). The per-chunk activation records in `$DZ_LOGS` are NOT archived (too big): E1/X8 records
+  expire in late February 2027, so E5 probe datasets should be extracted (and thereby archived)
+  before then.
+
 - **Which way is "left"?** The approach metric uses left of the direction of travel. The model's
   idea of "left" may follow a camera. The sign test (left vs right move it oppositely) doesn't
   depend on the convention, but interpreting the direction does.

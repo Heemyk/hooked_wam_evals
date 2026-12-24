@@ -12,6 +12,7 @@ export IMAGES=$LAB/images                   # *.sif
 export ENVS=$LAB/envs                       # uv environment for the sim (built inside sim.sif)
 export CKPT=$LAB/checkpoints                # DreamZero-DROID + Wan2.1 parts
 export RUNS=$SCR/runs                       # rollout outputs (copy keepers to $LAB/results)
+export RESULTS=$LAB/results                 # archived run outputs (jobs/archive.sbatch; kept, not purged)
 export DZ_LOGS=$SCR/dz_logs                 # server-side per-chunk records (activations)
 
 export UV_CACHE_DIR=$LAB/cache/uv           # same filesystem as $ENVS so uv hard-links
