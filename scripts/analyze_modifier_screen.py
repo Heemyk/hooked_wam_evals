@@ -132,9 +132,17 @@ def main(sweep_dir: tyro.conf.Positional[Path]) -> None:
                                   for i, j in combinations(range(len(rs)), 2)]) ** 2)
     pooled = {k: {m: float(np.sqrt(np.mean(v[m]))) for m in METRICS} | {"n": len(v["lift"])}
               for k, v in var_by.items()}
+    # The unit for effects: one spread per metric and strength, pooled over every state. Per-phase
+    # spreads (tabulated below) can be ~0 where a metric doesn't vary (lift before the grasp), and
+    # dividing by them turned millimetre changes into "tens of seed spreads" (2026-12-24).
+    by_cfg = defaultdict(lambda: defaultdict(list))
+    for (ph, cfg), v in var_by.items():
+        for m in METRICS:
+            by_cfg[cfg][m] += v[m]
+    pooled_all = {cfg: {m: float(np.sqrt(np.mean(v[m]))) for m in METRICS} for cfg, v in by_cfg.items()}
 
     def eff(r: dict, metric: str) -> float:
-        sp = pooled.get((r["phase"], spread_cfg(r)))
+        sp = pooled_all.get(spread_cfg(r))
         v = r.get(RAW[metric])
         return v / sp[metric] if sp is not None and v is not None and sp[metric] > 0 else math.nan
 
@@ -168,8 +176,8 @@ def main(sweep_dir: tyro.conf.Positional[Path]) -> None:
     out = [f"# Open-loop modifier screen: {len(rows)} queries, {len(units)} (state, seed) units", "",
            f"Loaded: {load_note}." + (f" {phase_note}." if phase_note else ""), "",
            "Each cell: mean ± s.e. over (state, seed) of the paired effect on the modifier's own planned"
-           " metric, in units of seed spread (pooled RMS over the states of the query's phase, at the paired"
-           " base's strength), then the mean raw effect. Own metric: lift → plan_lift, side → plan_side"
+           " metric, in units of seed spread (RMS over all states, at the paired base's strength: one scale"
+           " per metric, so phases compare), then the mean raw effect. Own metric: lift → plan_lift, side → plan_side"
            " (robot +y, + = left), speed → plan_step, neutral → act_dist (any change)."
            " |effect| ≳ 1 = as large as a noise change.", "",
            "## Seed spread (pooled over the states of each phase) and base travel, base plan at strength 5", "",
