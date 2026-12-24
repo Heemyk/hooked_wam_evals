@@ -5,6 +5,7 @@
 # PROBE=layouts LAYOUTS=0:1:...:16 runs scripts/preview_layouts.py (contact sheets in $SCR/layouts).
 #SBATCH --job-name=se-probe
 #SBATCH --partition=kempner_rtx
+#SBATCH --exclude=holygpu7c2313  # uncorrectable ECC (2026-12-23); remove when FASRC fixes it
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G

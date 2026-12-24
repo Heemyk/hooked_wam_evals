@@ -53,7 +53,7 @@ source {env}
 echo "##RUNS $RUNS"
 for f in $RUNS/*/sweep.json; do
   [ -e "$f" ] || continue; d=$(dirname "$f")
-  done=$(ls "$d"/cells/*/meta.json 2>/dev/null | wc -l); partial=$(ls -d "$d"/cells/*.partial-* 2>/dev/null | wc -l)
+  done=$(ls "$d"/cells/*/meta.json 2>/dev/null | grep -v '\.partial-' | wc -l); partial=$(ls -d "$d"/cells/*.partial-* 2>/dev/null | wc -l)
   echo "$(basename "$d")|$done|$partial|$(tr -d '\n' < "$f")"
 done
 for f in $RUNS/*/screen_spec.json; do
@@ -204,7 +204,7 @@ def sync_results() -> None:
                 RESULTS.update(error=f"{type(e).__name__}: {e}", synced=time.strftime("%H:%M:%S"))
 
 
-SAFE = re.compile(r"[\w.-]+")
+SAFE = re.compile(r"(?!\.\.?$)[\w.-]+")  # no "." or ".." path parts
 
 
 class Handler(BaseHTTPRequestHandler):

@@ -21,7 +21,7 @@ How the closed-loop pipeline runs on Kempner, from the laptop. The agent-facing 
 
 ```
 sweeps/<name>.toml ──► SweepSpec.cells()  (scene × seed × modifier × strength; one episode each)
-                         │ shard(): (scene, seed) groups dealt round-robin to N array tasks
+                         │ shard(): (seed, layout, scene) groups dealt round-robin to N array tasks
                          ▼
 sbatch --array=0-(N-1) sweep.sbatch       (kempner_rtx, 2 GPUs per task)
   ├─ DreamZero server  (dreamzero.sif, torchrun ×2: CFG cond on GPU 0, neg on GPU 1)
@@ -36,9 +36,10 @@ aggregate_sweep.py runs/<name> ──► features.csv, summary.md (success + Wil
   A cell is done when its `meta.json` exists. A cell is written to `<key>.partial-<job>` and
   renamed when it finishes, so a killed job never leaves a half-cell that looks done. Rerunning the
   same array resumes. The sweep dir refuses a different spec under the same name.
-- **Paired design.** All conditions of one (scene, seed) share the sim seed and policy noise, run
-  in the same task, on the same GPU. The aggregator reports each condition's effect as a paired
-  difference from the reference (strength 5, no modifier).
+- **Paired design.** All conditions of one (seed, layout, scene) share the sim seed and policy
+  noise, run in the same task, on the same GPU. The aggregator reports each condition's effect as a
+  paired difference from its baseline: the same settings without the modifier (e.g. `lift_high-w7`
+  against `none-w7`).
 - **Why one Isaac process per scene.** Isaac Lab can't reliably rebuild a different scene in one
   process, so the worker re-launches itself with `--scene k`.
 - **Parallelism.** 8 tasks × 2 GPUs = 16 GPUs, the per-user cap. Each task holds its own server,
@@ -50,16 +51,17 @@ aggregate_sweep.py runs/<name> ──► features.csv, summary.md (success + Wil
   (`--array=0-(N-1)`); it records N in `<sweep>/n_tasks`. Rerun any subset later
   (`--array=3`) and it shards the same way.
 - **Bad GPUs.** Each task checks for uncorrectable ECC errors before starting and exits 75 with
-  `BAD GPU on <node>`. Resubmit that task with `--exclude=<node>` (and tell FASRC).
+  `BAD GPU on <node>`. Resubmit that task with `--exclude=<node>` (and tell FASRC). The GPU jobs already exclude
+  holygpu7c2313 (uncorrectable ECC since 2026-12-23).
 
 Commands:
 
 ```bash
 infra/kempner/kctl.sh sync
 infra/kempner/kctl.sh submit sweep SPEC=sweeps/smoke.toml -- --array=0-0          # pipeline check
-infra/kempner/kctl.sh submit sweep SPEC=sweeps/e1e3_closed_loop.toml -- --array=0-7
+infra/kempner/kctl.sh submit sweep SPEC=sweeps/x9r_e5_prompts.toml -- --array=0-7
 infra/kempner/kctl.sh status                       # or the dashboard
-infra/kempner/kctl.sh pull runs/e1e3-closed-loop   # then aggregate locally
+infra/kempner/kctl.sh pull /n/netscratch/kempner_ba_lab/Lab/akalam/runs/x9r-e5-prompts runs/   # then aggregate
 ```
 
 ## Observability

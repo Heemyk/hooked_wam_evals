@@ -74,6 +74,8 @@ def load_cells(sweep_dir: Path) -> list[dict]:
     rows = []
     for meta_path in sorted((sweep_dir / "cells").glob("*/meta.json")):
         d = meta_path.parent
+        if ".partial-" in d.name:  # unfinished (or killed) cell: meta.json is written before the rename
+            continue
         try:
             cell = json.loads((d / "cell.json").read_text())
             meta = json.loads(meta_path.read_text())

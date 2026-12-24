@@ -23,7 +23,7 @@ def main(sweep_dir: tyro.conf.Positional[Path], recompute: bool = False) -> None
         from sim_evals.features import write_features
 
         for meta in sorted((sweep_dir / "cells").glob("*/meta.json")):
-            if (meta.parent / "steps.npz").exists():
+            if ".partial-" not in meta.parent.name and (meta.parent / "steps.npz").exists():
                 write_features(meta.parent)
     rows = load_cells(sweep_dir)
     if not rows:

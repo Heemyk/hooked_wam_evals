@@ -3,6 +3,7 @@
 # and whether the Vulkan device exposes ray tracing (needed by Isaac's RTX renderer).
 #SBATCH --job-name=se-diag
 #SBATCH --partition=kempner_rtx
+#SBATCH --exclude=holygpu7c2313  # uncorrectable ECC (2026-12-23); remove when FASRC fixes it
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=16G
